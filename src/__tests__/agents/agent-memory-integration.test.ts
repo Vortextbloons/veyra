@@ -88,6 +88,65 @@ describe("agent memory integration", () => {
     });
   });
 
+  it("coalesces a burst of text deltas and preserves the final text", async () => {
+    let publications = 0;
+    const unsubscribe = useAgentStore.subscribe((state, previous) => {
+      if (state.sessions[0]?.events !== previous.sessions[0]?.events) publications++;
+    });
+    try {
+      mocks.run.mockImplementationOnce(async (_input, onEvent) => {
+        for (let sequence = 0; sequence < 100; sequence++) {
+          onEvent({
+            stream: "stdout",
+            sequence,
+            line: JSON.stringify({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "x" } }),
+          });
+        }
+        return { stdout: "", stderr: "", exitCode: 0 };
+      });
+      await useAgentStore.getState().startSession({
+        projectPath: "", model: "test-model", prompt: "Stream a reply",
+      });
+      const reply = useAgentStore.getState().sessions[0].events.find((item) => item.title === "Pi stream");
+      expect(publications).toBe(3);
+      expect(reply?.detail).toBe("x".repeat(100));
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("publishes streaming text on a timer and flushes the tail when stopped", async () => {
+    vi.useFakeTimers();
+    const observedText: Array<string | undefined> = [];
+    try {
+      mocks.run.mockImplementationOnce(async (input, onEvent) => {
+        const emitText = (delta: string, sequence: number) => onEvent({
+          stream: "stdout",
+          sequence,
+          line: JSON.stringify({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta } }),
+        });
+        const liveText = () => useAgentStore.getState().sessions[0].events.find((item) => item.title === "Pi stream")?.detail;
+        emitText("first", 1);
+        vi.advanceTimersByTime(50);
+        observedText.push(liveText());
+        emitText(" tail", 2);
+        useAgentStore.getState().stopSession(input.sessionId);
+        observedText.push(liveText());
+        emitText(" late", 3);
+        vi.advanceTimersByTime(50);
+        observedText.push(liveText());
+        return { stdout: "", stderr: "", exitCode: 1 };
+      });
+      await useAgentStore.getState().startSession({
+        projectPath: "", model: "test-model", prompt: "Stream a reply",
+      });
+      expect(observedText).toEqual(["first", "first tail", "first tail"]);
+      expect(useAgentStore.getState().sessions[0].status).toBe("stopped");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("retrieves project memory and injects it before Pi dispatch", async () => {
     await useAgentStore.getState().startSession({
       projectPath: "c:/work/alpha/",

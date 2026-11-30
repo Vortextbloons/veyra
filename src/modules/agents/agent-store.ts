@@ -292,24 +292,15 @@ function patchSession(
   );
 }
 
+const STREAM_UPDATE_INTERVAL_MS = 48;
+
+function isStreamingDelta(event: AgentEvent): boolean {
+  return (event.type === "output" && event.title === "Pi stream") ||
+    (event.type === "reasoning" && event.title === "Reasoning");
+}
+
 function appendLiveOutput(events: AgentEvent[], nextEvent: AgentEvent): AgentEvent[] {
   const baseEvents = events;
-
-  // Merge only back-to-back reasoning deltas so tool/output blocks stay in order.
-  if (nextEvent.type === "reasoning" && nextEvent.title === "Reasoning") {
-    const last = baseEvents.at(-1);
-    if (last?.type === "reasoning" && last.title === "Reasoning") {
-      const currentText = last.detail ?? "";
-      const nextText = nextEvent.detail ?? "";
-      const detail = nextText.startsWith(currentText)
-        ? nextText
-        : [currentText, nextText].filter(Boolean).join("");
-      const updated = baseEvents.slice();
-      updated[updated.length - 1] = { ...last, detail, at: nextEvent.at };
-      return updated;
-    }
-    return [...baseEvents, nextEvent];
-  }
 
   // Merge tool events so each call stays in one slot.
   if (nextEvent.type === "tool") {
@@ -334,23 +325,10 @@ function appendLiveOutput(events: AgentEvent[], nextEvent: AgentEvent): AgentEve
     return [...baseEvents, nextEvent];
   }
 
-  if (!nextEvent.detail) {
-    return [...baseEvents, nextEvent];
-  }
-
-  if (nextEvent.type !== "output" || nextEvent.title !== "Pi stream") {
-    return [...baseEvents, nextEvent];
-  }
-
   const last = baseEvents.at(-1);
-  if (last?.type === "output" && last.title === "Pi stream") {
-    const currentText = last.detail ?? "";
-    const nextText = nextEvent.detail;
-    const detail = nextText.startsWith(currentText)
-      ? nextText
-      : [currentText, nextText].filter(Boolean).join("");
+  if (isStreamingDelta(nextEvent) && last?.type === nextEvent.type && last.title === nextEvent.title) {
     const updated = baseEvents.slice();
-    updated[updated.length - 1] = { ...last, detail, at: nextEvent.at };
+    updated[updated.length - 1] = { ...last, detail: (last.detail ?? "") + nextEvent.detail, at: nextEvent.at };
     return updated;
   }
 
@@ -598,6 +576,25 @@ export const useAgentStore = create<AgentStore>()(
       try {
         const abortController = new AbortController();
         sessionAbortControllers.set(id, abortController);
+        const publishEvent = (nextEvent: AgentEvent) => {
+          set((state) => {
+            const current = state.sessions.find((item) => item.id === id);
+            if (!current || current.status !== "running") return state;
+            return { sessions: patchSession(state.sessions, id, {
+              events: appendLiveOutput(current.events, nextEvent),
+            }) };
+          });
+        };
+        let pendingDelta: AgentEvent | undefined;
+        let deltaTimer: ReturnType<typeof setTimeout> | undefined;
+        const flushDelta = () => {
+          clearTimeout(deltaTimer);
+          deltaTimer = undefined;
+          const delta = pendingDelta;
+          pendingDelta = undefined;
+          if (delta) publishEvent(delta);
+        };
+        abortController.signal.addEventListener("abort", flushDelta, { once: true });
         // A new turn cannot inherit an approval card from the previous one.
         usePermissionStore.getState().cancelSession(id);
         // Skills the model loads during this run, appended to the request record.
@@ -627,6 +624,7 @@ export const useAgentStore = create<AgentStore>()(
 
           const bridge = createPiChatTools({ sessionId: id, scopeId, projectId: scopeProjectId, webSearchEnabled: input.webSearchEnabled ?? false, cwd: projectPath, signal: abortController.signal, onOutput: (output) => {
             if (abortController.signal.aborted) return;
+            flushDelta();
             set((state) => {
               const current = state.sessions.find((item) => item.id === id);
               return current ? { sessions: patchSession(state.sessions, id, { events: [...current.events, output] }) } : state;
@@ -730,7 +728,19 @@ export const useAgentStore = create<AgentStore>()(
             },
             (rawEvent) => {
               const parsedEvent = parsePiEvent(rawEvent);
-              if (!parsedEvent) return;
+              if (!parsedEvent || abortController.signal.aborted) return;
+              if (isStreamingDelta(parsedEvent)) {
+                if (pendingDelta && pendingDelta.type !== parsedEvent.type) flushDelta();
+                if (pendingDelta) {
+                  pendingDelta.detail = (pendingDelta.detail ?? "") + parsedEvent.detail;
+                  pendingDelta.at = parsedEvent.at;
+                } else {
+                  pendingDelta = parsedEvent;
+                  deltaTimer = setTimeout(flushDelta, STREAM_UPDATE_INTERVAL_MS);
+                }
+                return;
+              }
+              flushDelta();
               if (parsedEvent.type === "token_update") {
                 const tokens = parseInt(parsedEvent.detail ?? "0", 10);
                 if (Number.isFinite(tokens) && tokens >= 0) {
@@ -747,18 +757,14 @@ export const useAgentStore = create<AgentStore>()(
                 }
                 return;
               }
-              set((state) => {
-                const current = state.sessions.find((item) => item.id === id);
-                if (!current || current.status !== "running") return state;
-                return {
-                  sessions: patchSession(state.sessions, id, {
-                    events: appendLiveOutput(current.events, parsedEvent),
-                  }),
-                };
-              });
+              publishEvent(parsedEvent);
             },
-            { signal: abortController.signal, onUiRequest: bridge.handle },
+            { signal: abortController.signal, onUiRequest: (request) => {
+              flushDelta();
+              return bridge.handle(request);
+            } },
           );
+          flushDelta();
 
           const currentSession = get().sessions.find((item) => item.id === id);
           if (currentSession?.status === "stopped" || abortController.signal.aborted) {
@@ -812,6 +818,8 @@ export const useAgentStore = create<AgentStore>()(
             }
           }
         } finally {
+          flushDelta();
+          abortController.signal.removeEventListener("abort", flushDelta);
           // Cancellation during retrieval used to leave a stale controller in
           // the map. Always release this run's entry, but never a newer one.
           if (sessionAbortControllers.get(id) === abortController) {
