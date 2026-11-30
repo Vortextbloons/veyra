@@ -530,6 +530,7 @@ export const useAgentStore = create<AgentStore>()(
       // retry repeats the original instructions even after an edit or delete.
       const skillsState = useSkillsStore.getState();
       const scopeId = shouldContinue && activeSession ? activeSession.id : "new-chat";
+      if (scopeId === "new-chat") usePermissionStore.getState().applyDraftPermissions(id);
       const invocations = input.retrySkillInvocations ?? input.skillInvocations
         ?? (skillsState.skillsEnabled
           ? invocationsFor(skillsState.skills, skillsState.chatSkillIds[scopeId] ?? [], skillsState.pendingTurnSkillIds[scopeId] ?? [])

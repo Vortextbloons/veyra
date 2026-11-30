@@ -69,6 +69,18 @@ describe("native tool switches", () => {
     ]);
   });
 
+  it("applies draft permissions to the first chat without inheriting them in later chats", () => {
+    const permissions = usePermissionStore.getState();
+    permissions.setChatNativeToolEnabled("new-chat", "bash", false);
+    permissions.setChatPermissionMode("new-chat", "auto");
+    permissions.applyDraftPermissions("chat-a");
+    permissions.applyDraftPermissions("chat-b");
+
+    expect(isNativeToolEnabledForChat("chat-a", "bash")).toBe(false);
+    expect(isNativeToolEnabledForChat("chat-b", "bash")).toBe(true);
+    expect(usePermissionStore.getState().chatPermissionModes).toEqual({ "chat-a": "auto" });
+  });
+
   it("lets a chat turn bash back on for itself", () => {
     usePermissionStore.getState().setChatNativeToolEnabled("chat-a", "bash", false);
     expect(isNativeToolEnabledForChat("chat-a", "bash")).toBe(false);

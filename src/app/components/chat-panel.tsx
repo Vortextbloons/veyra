@@ -55,7 +55,7 @@ export function ChatPanel({
       {modelLoadProgress && modelLoadProgress.phase !== "ready" && <div className="px-1 pb-2"><ModelLoadingBar progress={modelLoadProgress} /></div>}
       <Composer key={activeAgentSessionId ?? "new"}
         suggestedPrompt={suggestedPrompt} onSend={onSend} onStop={stop}
-        busy={busy} disabled={agentRuntimeAvailable !== true || !selectedModel || (busy && !running)} controlsDisabled={busy}
+        busy={busy} disabled={agentRuntimeAvailable !== true || !selectedModel || (busy && !running)}
         onSteer={running ? (text) => useAgentStore.getState().steerSession(running.id, text) : undefined}
         supportsImages={supportsImages} composerTextClass={sidebarsCollapsed ? "text-[14.5px]" : "text-[14px]"}
         webSearchEnabled={webSearchEnabled} onWebSearchChange={onWebSearchChange}

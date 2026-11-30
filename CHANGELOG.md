@@ -5,6 +5,19 @@ All notable changes to Veyra are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.2] - 2026-11-29
+
+### Changed
+
+- New projects start with no files or folders. Add resources as needed and rename chats from either sidebar.
+- Choose Bash availability and tool review mode before sending the first message. Chat settings stay available while replies stream.
+- Tool calls update one activity row, and identical concurrent page fetches share work.
+
+### Fixed
+
+- Restore locked projects and chats from their encrypted vaults, save changes as they happen, and flush them on quit or update.
+- Keep locked-project page fetches out of the shared disk cache and scope folderless chat sessions by project.
+
 ## [2.6.1] - 2026-11-27
 
 Patch release since [2.6.0](https://github.com/Vortextbloons/veyra/releases/tag/v2.6.0), enabling Pi's native file and shell tools outside projects, automatically provisioning project workspace folders, and keeping mid-chat project switching in sync.

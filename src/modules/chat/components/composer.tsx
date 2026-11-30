@@ -172,7 +172,6 @@ type ComposerProps = {
   onStop?: () => void;
   onSteer?: (text: string) => Promise<void>;
   disabled?: boolean;
-  controlsDisabled?: boolean;
   busy?: boolean;
   supportsImages?: boolean;
   composerTextClass?: string;
@@ -194,7 +193,6 @@ export function Composer({
   onStop,
   onSteer,
   disabled,
-  controlsDisabled = false,
   busy = false,
   supportsImages = false,
   composerTextClass = "text-[14px]",
@@ -382,7 +380,6 @@ export function Composer({
   const activeAttachments = attachments;
   const activeAttachError = attachError;
   const isInputBlocked = Boolean(disabled || (busy && !onSteer) || sendingSteer);
-  const isControlsBlocked = Boolean(controlsDisabled);
   // The accent glow is an invitation for the first message only.
   const awaitingFirstMessage = !activeSession || activeSession.events.length === 0;
 
@@ -688,19 +685,18 @@ export function Composer({
                   known={modelReasoning.result?.known ?? false}
                   message={modelReasoning.result?.message ?? (modelReasoning.checking ? "Checking reasoning options…" : "Select a model to configure reasoning")}
                   checking={modelReasoning.checking}
-                  disabled={isControlsBlocked || !modelReasoning.result}
+                  disabled={!modelReasoning.result}
                   onChange={(level: ReasoningLevel) =>
                     setModelReasoningLevel(modelReasoning.modelKey, effectiveReasoningLevel(level, reasoningLevels))
                   }
                   onRefresh={modelReasoning.refresh}
                 />
                 {contextIndicator}
-                <PermissionModeControl sessionId={piConversationId} />
+                <PermissionModeControl sessionId={conversationId} />
                 <div ref={optionsRef} className="relative">
                   <IconButton
                     aria-label="Chat options"
                     title="Chat settings"
-                    disabled={isControlsBlocked}
                     onClick={() => setOptionsOpen((open) => !open)}
                   >
                     <SlidersHorizontal className="size-3.5" />
@@ -708,7 +704,9 @@ export function Composer({
                   <ChatOptionsMenu
                     open={optionsOpen}
                     onClose={() => setOptionsOpen(false)}
-                    sessionId={piConversationId}
+                    sessionId={conversationId}
+                    bashWorkspaceAvailable={!projectId || Boolean(projects.find((item) => item.id === projectId)?.settings.agentProjectPath)}
+                    streaming={busy}
                     webSearchEnabled={webSearchEnabled}
                     onWebSearchChange={onWebSearchChange}
                     webSearchDisabled={webSearchDisabled}

@@ -41,6 +41,7 @@ type PermissionStore = {
   /** Concise local history. Never contains command text or tool arguments. */
   history: PermissionDecisionRecord[];
   setChatPermissionMode: (sessionId: string, mode: PermissionMode | null) => void;
+  applyDraftPermissions: (sessionId: string) => void;
   setChatNativeToolEnabled: (sessionId: string, toolId: string, enabled: boolean) => void;
   acceptOnce: (requestId: string) => void;
   deny: (requestId: string, reason?: string) => void;
@@ -168,6 +169,14 @@ export const usePermissionStore = create<PermissionStore>()(
         chatDisabledNativeTools: {},
         pending: [],
         history: [],
+
+        applyDraftPermissions: (sessionId) => set((state) => {
+          const { "new-chat": mode, ...chatPermissionModes } = state.chatPermissionModes;
+          const { "new-chat": disabledTools, ...chatDisabledNativeTools } = state.chatDisabledNativeTools;
+          if (mode) chatPermissionModes[sessionId] = mode;
+          if (disabledTools?.length) chatDisabledNativeTools[sessionId] = disabledTools;
+          return { chatPermissionModes, chatDisabledNativeTools };
+        }),
 
         setChatNativeToolEnabled: (sessionId, toolId, enabled) => {
           set((state) => {

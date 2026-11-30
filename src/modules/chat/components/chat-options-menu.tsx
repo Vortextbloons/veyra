@@ -20,6 +20,8 @@ export type ChatOptionsMenuProps = {
   onClose: () => void;
   /** Chat whose per-chat switches this menu edits; null before a chat exists. */
   sessionId?: string | null;
+  bashWorkspaceAvailable?: boolean;
+  streaming?: boolean;
   webSearchEnabled?: boolean;
   onWebSearchChange?: (on: boolean) => void;
   webSearchDisabled?: boolean;
@@ -151,6 +153,8 @@ export function ChatOptionsMenu({
   open,
   onClose,
   sessionId = null,
+  bashWorkspaceAvailable = true,
+  streaming = false,
   webSearchEnabled = false,
   onWebSearchChange,
   webSearchDisabled = false,
@@ -212,6 +216,9 @@ export function ChatOptionsMenu({
       <div className="min-h-0 flex-1 overflow-y-auto p-2 scrollbar-thin">
         {activeTab === "chat" ? (
           <div id="chat-settings-panel" role="tabpanel" aria-label="Chat">
+            {streaming && <p className="px-2 py-1 text-[11px] text-[var(--color-text-dim)]">
+              Turning Bash off blocks further calls. Newly enabled tools and reasoning changes apply to the next message.
+            </p>}
             <SectionLabel>Conversation</SectionLabel>
                 <SettingRow
                   icon={<LayoutDashboard className="size-4" />}
@@ -246,16 +253,16 @@ export function ChatOptionsMenu({
                   label={CHAT_TOOL_LABEL[toolId] ?? toolId}
                   description={globallyOff
                     ? "Off for every chat in Settings → Permissions"
-                    : CHAT_TOOL_DESCRIPTION[toolId] ?? ""}
+                    : !bashWorkspaceAvailable ? "Link a project folder to enable Bash" : CHAT_TOOL_DESCRIPTION[toolId] ?? ""}
                   active={on}
                   onToggle={(next) => {
                     if (sessionId) setChatNativeToolEnabled(sessionId, toolId, next);
                   }}
                   iconActiveClass="text-emerald-300"
-                  disabled={!sessionId || globallyOff}
+                  disabled={!sessionId || globallyOff || !bashWorkspaceAvailable}
                   disabledReason={
-                    !sessionId
-                      ? "Send a message first, then change this for the chat"
+                    !bashWorkspaceAvailable
+                      ? "Link a project folder to enable Bash"
                       : "Turned off in Settings → Permissions"
                   }
                 />

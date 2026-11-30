@@ -46,7 +46,7 @@ export function useChatSend({
     if (state.runtimeAvailable !== true) return;
     const projectPath = state.projectPath.trim();
     const scheduler = aiScheduler.getSchedulerSnapshot();
-    if ([scheduler.activeJob, ...scheduler.queuedJobs].some((job) => job?.type === "agent_pi" && job.conversationId === `agent:${projectPath}`)) return;
+    if ([scheduler.activeJob, ...scheduler.queuedJobs].some((job) => job?.type === "agent_pi" && job.conversationId === `agent:${projectId ?? projectPath}`)) return;
     if (state.sessions.some((session) => session.status === "running" && session.projectId === projectId && session.projectPath.trim() === projectPath)) return;
     const continueSessionId = state.activeSessionId;
     const providerBaseUrl = useProviderStore.getState().cloudProviders.find((provider) => provider.id === selectedProvider)?.baseUrl;
