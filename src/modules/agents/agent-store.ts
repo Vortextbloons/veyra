@@ -25,6 +25,9 @@ import {
 } from "@/modules/agents/pi-runtime";
 import { asRecord } from "@/lib/utils";
 import { notifyMemoryDeletion } from "@/modules/memory/memory-lifecycle";
+import { useChatStore } from "@/stores/chat-store";
+import { isLockedProjectId } from "@/modules/projects/locked-project-registry";
+import { useVaultSessionStore } from "@/modules/projects/vault-session-store";
 import { useProjectStore } from "@/modules/projects/project-store";
 import {
   agentPromptWithMemory,
@@ -89,6 +92,7 @@ type AgentStore = {
   stopSession: (id: string) => void;
   steerSession: (id: string, text: string) => Promise<void>;
   clearSessions: () => void;
+  renameChat: (id: string, title: string) => void;
   importConversation: (conversation: Conversation, projectPath?: string) => void;
 };
 
@@ -179,11 +183,6 @@ function parseToolCallId(record: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
-function isPlaceholderToolDetail(detail?: string): boolean {
-  const normalized = detail?.trim();
-  return !normalized || normalized === "Running tool";
-}
-
 function parsePiEvent(raw: { stream: "stdout" | "stderr"; line: string; sequence: number }): AgentEvent | null {
   const line = raw.line.trim();
   if (!line) return null;
@@ -229,14 +228,14 @@ function parsePiEvent(raw: { stream: "stdout" | "stderr"; line: string; sequence
         const toolName = typeof parsed.toolName === "string" ? parsed.toolName : "tool";
         const toolCallId = parseToolCallId(parsed);
         const args = asRecord(parsed.args);
-        return event("tool", toolName, toolDetail(args, null, false), toolCallId, raw.sequence);
+        return { ...event("tool", toolName, toolDetail(args, null, false), toolCallId, raw.sequence), toolStatus: "running", toolStarted: true };
       }
 
       case "tool_execution_update": {
         const toolName = typeof parsed.toolName === "string" ? parsed.toolName : "tool";
         const toolCallId = parseToolCallId(parsed);
         const partial = asRecord(parsed.partialResult);
-        return event("tool", toolName, toolDetail(null, partial, false), toolCallId, raw.sequence);
+        return { ...event("tool", toolName, toolDetail(null, partial, false), toolCallId, raw.sequence), toolStatus: "running" };
       }
 
       case "tool_execution_end": {
@@ -244,7 +243,7 @@ function parsePiEvent(raw: { stream: "stdout" | "stderr"; line: string; sequence
         const toolCallId = parseToolCallId(parsed);
         const result = asRecord(parsed.result);
         const isError = parsed.isError === true;
-        return event("tool", toolName, toolDetail(null, result, isError), toolCallId, raw.sequence);
+        return { ...event("tool", toolName, toolDetail(null, result, isError), toolCallId, raw.sequence), toolStatus: isError ? "failed" : "completed" };
       }
 
       case "turn_end":
@@ -314,47 +313,22 @@ function appendLiveOutput(events: AgentEvent[], nextEvent: AgentEvent): AgentEve
 
   // Merge tool events so each call stays in one slot.
   if (nextEvent.type === "tool") {
-    if (nextEvent.toolCallId) {
-      const existingIndex = baseEvents.findLastIndex(
-        (item) => item.type === "tool" && item.toolCallId === nextEvent.toolCallId,
-      );
-      if (existingIndex !== -1) {
-        const current = baseEvents[existingIndex];
-        const updated = baseEvents.slice();
-        updated[existingIndex] = {
-          ...current,
-          ...nextEvent,
-          title: nextEvent.title || current.title,
-          detail: nextEvent.detail?.trim() ? nextEvent.detail : current.detail,
-          at: nextEvent.at,
-          toolCallId: current.toolCallId ?? nextEvent.toolCallId,
-        };
-        return updated.filter(
-          (item, index) =>
-            index === existingIndex ||
-            item.type !== "tool" ||
-            item.toolCallId !== nextEvent.toolCallId,
-        );
-      }
-    } else {
-      const last = baseEvents.at(-1);
-      if (
-        last?.type === "tool" &&
-        last.title === nextEvent.title &&
-        (isPlaceholderToolDetail(last.detail) ||
-          isPlaceholderToolDetail(nextEvent.detail) ||
-          (last.detail?.trim() ?? "") === (nextEvent.detail?.trim() ?? ""))
-      ) {
-        const updated = baseEvents.slice();
-        updated[updated.length - 1] = {
-          ...last,
-          ...nextEvent,
-          title: nextEvent.title || last.title,
-          detail: nextEvent.detail?.trim() ? nextEvent.detail : last.detail,
-          at: nextEvent.at,
-        };
-        return updated;
-      }
+    const turnStart = baseEvents.findLastIndex((item) => item.type === "status" && item.title === "Prompt");
+    const currentTurn = baseEvents.slice(turnStart + 1);
+    const matching = currentTurn.filter((item) => item.type === "tool" && (
+      nextEvent.toolCallId ? item.toolCallId === nextEvent.toolCallId
+        : !nextEvent.toolStarted && item.title === nextEvent.title && item.toolStatus === "running"
+    ));
+    if (matching.length === 1) {
+      const current = matching[0];
+      const updated = baseEvents.slice();
+      updated[baseEvents.indexOf(current)] = {
+        ...current,
+        ...nextEvent,
+        id: current.id,
+        detail: nextEvent.detail?.trim() ? nextEvent.detail : current.detail,
+      };
+      return updated;
     }
 
     return [...baseEvents, nextEvent];
@@ -430,6 +404,7 @@ export const useAgentStore = create<AgentStore>()(
           const projectKey = projectPath.trim();
           const visibleSessions = state.sessions.filter(
             (session) =>
+              session.projectId === (useProjectStore.getState().activeProjectId ?? undefined) &&
               session.projectPath.trim() === projectKey,
           );
           const activeSessionId = state.activeSessionId === null ? null : visibleSessions.some((session) => session.id === state.activeSessionId)
@@ -442,6 +417,17 @@ export const useAgentStore = create<AgentStore>()(
         });
       },
       newSession: () => set({ activeSessionId: null }),
+      renameChat: (id, title) => {
+        const name = title.trim().slice(0, 80);
+        if (!name) return;
+        const session = get().sessions.find((item) =>
+          item.id === id || item.sourceConversationId === id);
+        if (session) {
+          set((state) => ({ sessions: patchSession(state.sessions, session.id, { title: name }) }));
+        } else {
+          useChatStore.getState().renameConversation(id, name);
+        }
+      },
       importConversation: (conversation, projectPath = "") => {
         const existing = get().sessions.find((session) => (session.sourceConversationId ?? session.id) === conversation.id);
         if (existing) {
@@ -449,7 +435,7 @@ export const useAgentStore = create<AgentStore>()(
           return;
         }
         const id = crypto.randomUUID();
-        const imported: AgentSession = {
+        const imported: AgentSession = conversation.agentSession ? { ...conversation.agentSession, projectPath } : {
           id, sourceConversationId: conversation.id, projectId: conversation.projectId, runtime: "pi", mode: "chat", status: "ready",
           projectPath, prompt: "", model: "", title: conversation.title, startedAt: conversation.createdAt,
           events: conversation.messages.filter((message) => message.role === "user" || message.role === "assistant").map((message) => ({
@@ -499,13 +485,15 @@ export const useAgentStore = create<AgentStore>()(
 
     try {
       const requestedProjectPath = input.projectPath.trim();
+      const matchesProject = (session: AgentSession) =>
+        input.projectId === undefined || session.projectId === (input.projectId ?? undefined);
       if (
         get().sessions.some(
-          (session) => session.status === "running" && session.projectPath.trim() === requestedProjectPath,
+          (session) => session.status === "running" && matchesProject(session) && session.projectPath.trim() === requestedProjectPath,
         )
       ) {
         const running = get().sessions.find(
-          (session) => session.status === "running" && session.projectPath.trim() === requestedProjectPath,
+          (session) => session.status === "running" && matchesProject(session) && session.projectPath.trim() === requestedProjectPath,
         );
         return running?.id ?? "";
       }
@@ -513,7 +501,7 @@ export const useAgentStore = create<AgentStore>()(
       const targetSessionId = input.continueSessionId === undefined ? get().activeSessionId : input.continueSessionId;
       const activeSession = targetSessionId
         ? get().sessions.find(
-            (item) => item.id === targetSessionId && item.projectPath.trim() === requestedProjectPath,
+            (item) => item.id === targetSessionId && matchesProject(item) && item.projectPath.trim() === requestedProjectPath,
           )
         : null;
       const activeProjectPath = activeSession?.projectPath.trim() ?? "";
@@ -530,6 +518,10 @@ export const useAgentStore = create<AgentStore>()(
       const scopeProjectId = input.projectId === null ? undefined : input.projectId ?? activeSession?.projectId ?? await resolveHydratedAgentProjectId(projectPath);
       // A nonempty workspace that does not resolve to exactly one project must
       // not fall back to global personal memory for extraction.
+      if (scopeProjectId && isLockedProjectId(scopeProjectId) &&
+          useVaultSessionStore.getState().phaseFor(scopeProjectId) !== "unlocked") {
+        throw new Error("Unlock this project to start a chat.");
+      }
       const mayExtractAgentMemory = !projectPath.trim() || scopeProjectId !== undefined;
       const now = Date.now();
       const messageId = crypto.randomUUID();
@@ -733,7 +725,7 @@ export const useAgentStore = create<AgentStore>()(
               // Built-in tools this chat switched on. The Rust side also
               // filters against its own allowlist, so a stale caller cannot
               // introduce a capability by naming it.
-              nativeTools: enabledNativeToolsForChat(id),
+              nativeTools: scopeProjectId && !projectPath ? [] : enabledNativeToolsForChat(id),
             },
             (rawEvent) => {
               const parsedEvent = parsePiEvent(rawEvent);

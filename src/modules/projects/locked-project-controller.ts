@@ -9,6 +9,7 @@ import {
   saveLockedConversations,
   saveLockedMemories,
 } from "@/modules/projects/locked-project-storage";
+import { flushPiConversations } from "@/modules/agents/pi-conversation-storage";
 import type { Conversation } from "@/modules/chat/chat-types";
 
 /**
@@ -67,13 +68,8 @@ function projectMemories(projectId: string) {
 
 /** Aborts work that belongs to a project so nothing streams into a locked view. */
 function abortProjectWork(projectId: string): void {
-  // Stop agent sessions scoped to this project (and any whose workspace path is
-  // one of the project's folders, which is how Pi identifies its runs).
+  // Stop agent sessions scoped to this project.
   const agent = useAgentStore.getState();
-  const sessionProjectIds = new Set([projectId]);
-  for (const session of agent.sessions) {
-    if (session.projectId === projectId) sessionProjectIds.add(session.id);
-  }
   for (const session of agent.sessions) {
     if (session.status === "running" && session.projectId === projectId) {
       agent.stopSession(session.id);
@@ -84,12 +80,13 @@ function abortProjectWork(projectId: string): void {
   // conversations. `conversationId` is the only project-adjacent field the
   // scheduler exposes, so both the raw id and the Pi `agent:` scope are tried.
   const snapshot = aiScheduler.getSchedulerSnapshot();
-  const conversationIds = new Set(
-    projectConversations(projectId).flatMap((conversation) => [
+  const conversationIds = new Set([
+    `agent:${projectId}`,
+    ...projectConversations(projectId).flatMap((conversation) => [
       conversation.id,
       conversation.agentSession?.id ?? "",
     ]).filter(Boolean),
-  );
+  ]);
   if (snapshot.activeJob && snapshot.activeJob.conversationId && conversationIds.has(snapshot.activeJob.conversationId)) {
     aiScheduler.cancelAiJob(snapshot.activeJob.id);
   }
@@ -101,6 +98,7 @@ function abortProjectWork(projectId: string): void {
 }
 
 async function persistBeforeLock(projectId: string): Promise<void> {
+  flushPiConversations();
   const conversations = projectConversations(projectId);
   const memories = projectMemories(projectId);
   const generation = useVaultSessionStore.getState().generationFor(projectId);
@@ -186,6 +184,13 @@ export async function lockProjectAndConceal(
     // 4. Clear content and drop the key. This runs even when the save failed so
     //    no plaintext remains in the window.
     clearProjectFromFrontend(projectId);
+    const { useProjectStore } = await import("./project-store");
+    useProjectStore.setState((state) => ({
+      projects: state.projects.map((project) => project.id === projectId ? {
+        ...project, name: "", description: "", systemPrompt: "", settings: {},
+        kind: "general", color: "", icon: "",
+      } : project),
+    }));
     try {
       await sessionStore.lock(projectId);
     } finally {

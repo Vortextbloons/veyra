@@ -54,6 +54,9 @@ pub fn now_unix_static() -> i64 {
 }
 
 pub fn read(url: &str, max_chars: usize, cache_dir: &Path) -> Option<CachedEntry> {
+    if cache_dir.as_os_str().is_empty() {
+        return None;
+    }
     let path = key_path(url, max_chars, cache_dir);
     let raw = fs::read_to_string(&path).ok()?;
     let entry: CachedEntry = serde_json::from_str(&raw).ok()?;
@@ -73,6 +76,9 @@ pub fn write(
     entry: &CachedEntry,
     cache_dir: &Path,
 ) -> Result<(), String> {
+    if cache_dir.as_os_str().is_empty() {
+        return Ok(());
+    }
     ensure_dir(cache_dir)?;
     let path = key_path(url, max_chars, cache_dir);
     let tmp = path.with_extension("json.tmp");

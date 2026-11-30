@@ -260,6 +260,7 @@ function App() {
               }
               setActiveNav("chat");
             }}
+            onRename={(id, title) => useAgentStore.getState().renameChat(id.startsWith("pi:") ? id.slice(3) : id, title)}
             onDelete={(id) => {
               if (id.startsWith("pi:")) {
                 const sourceId = agent.agentSessions.find((session) => session.id === id.slice(3))?.sourceConversationId;

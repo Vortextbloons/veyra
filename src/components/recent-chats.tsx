@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { RenameChatButton } from "./rename-chat-button";
 import { PanelLeftClose, PanelLeftOpen, Search, Trash2 } from "lucide-react";
 import type { RecentChatsProps } from "@/modules/chat/chat-types";
 
@@ -7,6 +8,7 @@ export function RecentChats({
   activeId,
   onSelect,
   onDelete,
+  onRename,
   onDeleteAll,
   collapsed: collapsedProp,
   onCollapsedChange,
@@ -116,6 +118,7 @@ export function RecentChats({
                         </span>
                       </span>
                     </button>
+                    {onRename && <RenameChatButton title={chat.title} onRename={(title) => onRename(chat.id, title)} />}
                     <button
                       type="button"
                       aria-label={`Delete "${chat.title}"`}

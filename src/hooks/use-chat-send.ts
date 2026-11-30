@@ -47,7 +47,7 @@ export function useChatSend({
     const projectPath = state.projectPath.trim();
     const scheduler = aiScheduler.getSchedulerSnapshot();
     if ([scheduler.activeJob, ...scheduler.queuedJobs].some((job) => job?.type === "agent_pi" && job.conversationId === `agent:${projectPath}`)) return;
-    if (state.sessions.some((session) => session.status === "running" && session.projectPath.trim() === projectPath)) return;
+    if (state.sessions.some((session) => session.status === "running" && session.projectId === projectId && session.projectPath.trim() === projectPath)) return;
     const continueSessionId = state.activeSessionId;
     const providerBaseUrl = useProviderStore.getState().cloudProviders.find((provider) => provider.id === selectedProvider)?.baseUrl;
     const settings = useSettingsStore.getState();
@@ -57,13 +57,13 @@ export function useChatSend({
     const prompt = [trimmed, ...effectiveAttachments.filter((attachment) => attachment.fileType === "text").map((attachment) => `Attached file: ${attachment.name}\n${attachment.textContent ?? ""}`)].filter(Boolean).join("\n\n");
     aiScheduler.abortActiveBackgroundJob();
     aiScheduler.enqueueAiJob({
-      type: "agent_pi", conversationId: `agent:${projectPath}`, priority: 0,
+      type: "agent_pi", conversationId: `agent:${projectId ?? projectPath}`, priority: 0,
       title: retry ? "Repeating a request" : "Responding in Chat", description: trimmed.slice(0, 80) || "Reading attachments",
       prompt, model: selectedModel,
       run: async (signal) => {
         const onAbort = () => {
           for (const session of useAgentStore.getState().sessions) {
-            if (session.status === "running" && session.projectPath.trim() === projectPath) useAgentStore.getState().stopSession(session.id);
+            if (session.status === "running" && session.projectId === projectId && session.projectPath.trim() === projectPath) useAgentStore.getState().stopSession(session.id);
           }
         };
         signal.addEventListener("abort", onAbort, { once: true });

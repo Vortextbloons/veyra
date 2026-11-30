@@ -6,6 +6,7 @@ import { unloadAllProviderModels } from "@/lib/providers";
 import { useProviderStore } from "@/stores/provider-store";
 import { invokeStopSearchEngine } from "@/modules/web-search/tauri-commands";
 import { useChatStore } from "@/stores/chat-store";
+import { lockAllProjectsAndConceal } from "@/modules/projects/locked-project-controller";
 import { flushPiConversations } from "@/modules/agents/pi-conversation-storage";
 
 const SHUTDOWN_STEP_TIMEOUT_MS = 6000;
@@ -124,6 +125,7 @@ async function withTimeout(promise: Promise<void>, label: string): Promise<void>
 async function persistConversations(): Promise<void> {
   // Flush the Pi session log into the conversation index before snapshotting it.
   flushPiConversations();
+  await lockAllProjectsAndConceal("quit");
   const { conversations } = useChatStore.getState();
   void saveConversationSnapshot(conversations);
   await flushConversationSave();

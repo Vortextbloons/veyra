@@ -21,6 +21,8 @@ import {
   registerLockedProjectIds,
   markProjectLocked,
   forgetLockedProject,
+  initializeLockedConversationSaves,
+  listLockedConversations,
 } from "@/modules/projects/locked-project-storage";
 import {
   lockProjectAndConceal,
@@ -126,8 +128,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     if (get().hydrationState === "ready") return;
     hydratePromise ??= (async () => {
       const allProjects = await listProjects();
-      const legacy = allProjects.filter((project) => project.settings.projectSystemVersion !== 2);
-      const projects = allProjects.filter((project) => project.settings.projectSystemVersion === 2);
+      initializeLockedConversationSaves();
+      const legacy = allProjects.filter((project) => !isLockEnabled(project) && project.settings.projectSystemVersion !== 2);
+      const projects = allProjects.filter((project) => isLockEnabled(project) || project.settings.projectSystemVersion === 2);
       // Register which projects own vaults before any conversation or memory is
       // persisted, so shared snapshots never carry protected content.
       registerLockedProjectIds(
@@ -163,7 +166,15 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     const generation = useVaultSessionStore.getState().generationFor(projectId);
     if (generation == null) return;
     const content = await readLockedProjectContent(projectId, generation);
-    if (!content) return;
+    if (!content) throw new Error("Project details could not be restored.");
+    const conversations = await listLockedConversations(projectId);
+    if (useVaultSessionStore.getState().generationFor(projectId) !== generation ||
+        useVaultSessionStore.getState().phaseFor(projectId) !== "unlocked") {
+      throw new Error("Project locked before its chats could be restored.");
+    }
+    useChatStore.setState((state) => ({
+      conversations: [...state.conversations.filter((chat) => chat.projectId !== projectId), ...conversations],
+    }));
     set((state) => ({
       projects: state.projects.map((project) =>
         project.id === projectId
@@ -183,7 +194,10 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     }));
     try {
       const memories = await readLockedMemories(projectId);
-      useMemoryStore.getState().absorbLockedMemories(projectId, memories);
+      if (useVaultSessionStore.getState().generationFor(projectId) === generation &&
+          useVaultSessionStore.getState().phaseFor(projectId) === "unlocked") {
+        useMemoryStore.getState().absorbLockedMemories(projectId, memories);
+      }
     } catch {
       // Unreadable memories are a non-fatal gap; the project itself is usable.
     }

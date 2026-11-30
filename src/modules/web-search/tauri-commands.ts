@@ -83,6 +83,8 @@ async function cacheDirPath(): Promise<string> {
   return await join(dir, "web_fetch_cache");
 }
 
+const pendingPageFetches = new Map<string, Promise<FetchedPage[]>>();
+
 export async function invokeFetchAndExtractPages(
   urls: string[],
   concurrency: number,
@@ -93,20 +95,31 @@ export async function invokeFetchAndExtractPages(
     waybackFallbackEnabled?: boolean;
     batchGraceSecs?: number;
     maxAttempts?: number;
+    bypassCache?: boolean;
   },
 ): Promise<FetchedPage[]> {
   const cacheDir = await cacheDirPath();
-  return invoke<FetchedPage[]>("fetch_and_extract_pages", {
+  const request = {
     urls,
     concurrency,
     timeoutSecs,
     maxCharsPerSource,
     cacheDir,
+    bypassCache: options?.bypassCache ?? false,
     advancedSearchBundleEnabled: options?.advancedSearchBundleEnabled ?? null,
     waybackFallbackEnabled: options?.waybackFallbackEnabled ?? null,
     ...(options?.batchGraceSecs != null ? { batchGraceSecs: options.batchGraceSecs } : {}),
     ...(options?.maxAttempts != null ? { maxAttempts: options.maxAttempts } : {}),
-  });
+  };
+  if (request.bypassCache) return invoke<FetchedPage[]>("fetch_and_extract_pages", request);
+
+  const key = JSON.stringify(request);
+  const pending = pendingPageFetches.get(key);
+  if (pending) return pending;
+  const fetch = invoke<FetchedPage[]>("fetch_and_extract_pages", request)
+    .finally(() => pendingPageFetches.delete(key));
+  pendingPageFetches.set(key, fetch);
+  return fetch;
 }
 
 export async function invokeClearWebFetchCache(): Promise<void> {

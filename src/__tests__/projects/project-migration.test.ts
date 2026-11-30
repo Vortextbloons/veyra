@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => {
   return { chat, list: vi.fn(), remove: vi.fn(), save: vi.fn(), flush: vi.fn(), issue: vi.fn() };
 });
 vi.mock("@/modules/projects/project-storage", () => ({ listProjects: mocks.list, deleteProject: mocks.remove, createProject: vi.fn(), updateProject: vi.fn() }));
-vi.mock("@/stores/chat-store", () => ({ useChatStore: { getState: () => mocks.chat, setState: (change: Partial<typeof mocks.chat>) => Object.assign(mocks.chat, change) } }));
+vi.mock("@/stores/chat-store", () => ({ useChatStore: { subscribe: vi.fn(), getState: () => mocks.chat, setState: (change: Partial<typeof mocks.chat>) => Object.assign(mocks.chat, change) } }));
 vi.mock("@/lib/conversation-storage", () => ({ saveConversationSnapshot: mocks.save, flushConversationSave: mocks.flush, getConversationStorageIssue: mocks.issue }));
 vi.mock("@/modules/memory/memory-lifecycle", () => ({ notifyMemoryDeletion: vi.fn() }));
 import { useProjectStore } from "@/modules/projects/project-store";
@@ -28,6 +28,12 @@ describe("project replacement migration", () => {
     expect(mocks.save).toHaveBeenCalled();
     expect(mocks.flush.mock.invocationCallOrder[0]).toBeLessThan(mocks.remove.mock.invocationCallOrder[0]);
     expect(mocks.remove).toHaveBeenCalledWith("old");
+  });
+  it("keeps redacted locked projects out of legacy cleanup", async () => {
+    mocks.list.mockResolvedValue([{ id: "vault", lockState: "locked", settings: {} }]);
+    await useProjectStore.getState().hydrateProjects();
+    expect(useProjectStore.getState().projects.map((project) => project.id)).toEqual(["vault"]);
+    expect(mocks.remove).not.toHaveBeenCalled();
   });
   it("does not delete old records when conversation storage is unavailable", async () => {
     mocks.issue.mockReturnValue({ severity: "error" });

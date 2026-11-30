@@ -6,7 +6,7 @@ import type { ChatMessage, Conversation } from "@/modules/chat/chat-types";
 
 let initialized = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let savedSessions = useAgentStore.getState().sessions;
+let savedSessions: ReturnType<typeof useAgentStore.getState>["sessions"] = [];
 
 export function flushPiConversations(): void {
   if (!initialized) return;

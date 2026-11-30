@@ -9,6 +9,7 @@ import { Composer } from "@/modules/chat/components/composer";
 import { ContextMeterButton } from "@/modules/chat/components/context-meter";
 import { aiScheduler } from "@/lib/ai-scheduler";
 import { useAgentStore } from "@/modules/agents/agent-store";
+import { useProjectStore } from "@/modules/projects/project-store";
 import { useBashAvailability } from "@/modules/agents/use-bash-availability";
 
 export function ChatPanel({
@@ -22,8 +23,9 @@ export function ChatPanel({
 }: ChatPanelProps) {
   const [suggestedPrompt, setSuggestedPrompt] = useState("");
   const scheduler = useSyncExternalStore((listener) => aiScheduler.subscribeToScheduler(listener), () => aiScheduler.getSchedulerSnapshot());
-  const pendingJob = [scheduler.activeJob, ...scheduler.queuedJobs].find((job) => job?.type === "agent_pi" && job.conversationId === `agent:${agentProjectPath.trim()}`);
-  const running = agentSessions.find((session) => session.projectPath === agentProjectPath && session.status === "running");
+  const project = useProjectStore((state) => state.projects.find((item) => item.id === state.activeProjectId));
+  const pendingJob = [scheduler.activeJob, ...scheduler.queuedJobs].find((job) => job?.type === "agent_pi" && job.conversationId === `agent:${project?.id ?? agentProjectPath.trim()}`);
+  const running = agentSessions.find((session) => session.projectId === project?.id && session.projectPath === agentProjectPath && session.status === "running");
   const busy = Boolean(running || pendingJob);
   // Bash is only exposed while a project folder is attached, so this probe
   // only matters there.
@@ -69,7 +71,7 @@ export function ChatPanel({
           {bashAvailability.message}
         </p>
       ) : (
-        <p className="mt-2 text-center text-[11px] text-[var(--color-muted)]">{agentProjectPath ? "Can edit project files and run commands" : "Can edit files and run commands"}</p>
+        <p className="mt-2 text-center text-[11px] text-[var(--color-muted)]">{project ? project.name : "Can edit files and run commands"}{project && agentProjectPath ? " · Linked folder" : ""}</p>
       )}
     </div>}
   />;

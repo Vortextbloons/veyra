@@ -261,6 +261,7 @@ export interface RecentChatsProps {
   activeId?: string;
   onSelect?: (id: string) => void;
   onDelete?: (id: string) => void;
+  onRename?: (id: string, title: string) => void;
   onDeleteAll?: () => void;
   collapsed?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;

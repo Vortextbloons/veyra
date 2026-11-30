@@ -1,3 +1,4 @@
+import { RenameChatButton } from "@/components/rename-chat-button";
 import { createPortal } from "react-dom";
 import { ConfirmDangerModal } from "@/components/confirm-danger-modal";
 import { CreateProjectModal } from "./create-project-modal";
@@ -56,7 +57,8 @@ function ProjectRow({ project, expanded, onToggle, onOpenChat, onNewProjectChat,
   const lockNow = useProjectStore((state) => state.lockNow);
   const deleteLocked = useProjectStore((state) => state.deleteLockedProject);
   const leaveActiveProject = useProjectStore((state) => state.leaveActiveProject);
-  const unlocked = useVaultSessionStore((state) => Boolean(state.sessions[project.id]));
+  const unlocked = useVaultSessionStore((state) => state.phases[project.id] === "unlocked");
+  const saveError = useVaultSessionStore((state) => state.errors[project.id]);
   const phase = useVaultSessionStore((state) => state.phases[project.id] ?? "locked");
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -135,13 +137,15 @@ function ProjectRow({ project, expanded, onToggle, onOpenChat, onNewProjectChat,
         setLocking(false);
       } catch (cause) { setLockError(cause instanceof Error ? cause.message : String(cause)); }
     }} />, document.body)}
+    {saveError && <p role="alert" className="px-2 text-xs text-red-300">{saveError}</p>}
     {expanded && (!isLocked || unlocked) && <div className="ml-4 border-l border-white/10 pl-2">
       {phase === "unlocking" && <p className="px-2 py-1 text-[11px] text-[var(--color-text-dim)]">Unlocking…</p>}
-      {projectChats.map((chat) => <button key={chat.id} type="button" onClick={() => onOpenChat(chat.id)} className="block w-full truncate rounded px-2 py-1.5 text-left text-[var(--color-text-dim)] hover:bg-white/5 hover:text-white">{chat.title}</button>)}
+      {projectChats.length === 0 && <button type="button" onClick={handleNewChat} className="px-2 py-1.5 text-xs text-[var(--color-accent)] hover:underline">New chat</button>}
+      {projectChats.map((chat) => <div key={chat.id} className="group flex items-center"><button type="button" onClick={() => onOpenChat(chat.id)} className="block w-full truncate rounded px-2 py-1.5 text-left text-[var(--color-text-dim)] hover:bg-white/5 hover:text-white">{chat.title}</button><RenameChatButton title={chat.title} onRename={(title) => useAgentStore.getState().renameChat(chat.id, title)} /></div>)}
       {resources.map((resource) => <ResourceTree key={resource.path} resource={resource} onRemove={() => void update(project.id, { settings: { ...project.settings, resources: resources.filter((item) => item.path !== resource.path) } }).catch((cause) => setError(String(cause)))} />)}
       <div className="flex flex-wrap gap-2 px-2 py-1 text-[11px] text-[var(--color-text-dim)]">
-        <button onClick={() => void add(false)} className="hover:text-white">+ File</button>
-        <button onClick={() => void add(true)} className="hover:text-white">+ Folder</button>
+        <button onClick={() => void add(false)} className="hover:text-white">Add files</button>
+        <button onClick={() => void add(true)} className="hover:text-white">Link folder</button>
         <button onClick={() => { const name = window.prompt("Project name", project.name)?.trim(); if (name && name !== project.name) void update(project.id, { name }).catch((cause) => setError(String(cause))); }} className="hover:text-white">Rename</button>
         {isLocked && unlocked
           ? <button onClick={() => setLocking(true)} className="flex items-center gap-1 hover:text-amber-200"><Lock size={11} /> Lock now</button>

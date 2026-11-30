@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { useAgentStore } from "@/modules/agents/agent-store";
 
+import { useProjectStore } from "@/modules/projects/project-store";
+
 export function useAgentDispatch() {
+  const projectId = useProjectStore((state) => state.activeProjectId) ?? undefined;
   const agentSessions = useAgentStore((state) => state.sessions);
   const activeAgentSessionId = useAgentStore((state) => state.activeSessionId);
   const agentRuntimeAvailable = useAgentStore((state) => state.runtimeAvailable);
@@ -16,8 +19,8 @@ export function useAgentDispatch() {
 
   const agentProjectKey = agentProjectPath.trim();
   const visibleAgentSessions = useMemo(
-    () => agentSessions.filter((session) => session.projectPath.trim() === agentProjectKey),
-    [agentProjectKey, agentSessions],
+    () => agentSessions.filter((session) => session.projectId === projectId && session.projectPath.trim() === agentProjectKey),
+    [agentProjectKey, agentSessions, projectId],
   );
 
   const activeAgentSession = useMemo(
@@ -35,7 +38,7 @@ export function useAgentDispatch() {
 
   useEffect(() => {
     void loadAgentProjectSessions(agentProjectPath);
-  }, [agentProjectPath, loadAgentProjectSessions]);
+  }, [agentProjectPath, loadAgentProjectSessions, projectId]);
 
   const handleAgentSessionSelect = useCallback(
     (id: string) => {

@@ -1,3 +1,4 @@
+import { isLockedProjectId } from "@/modules/projects/locked-project-registry";
 import { resolveDirectSearchProviders } from "@/lib/direct-search-providers";
 import { useConnectivityStore } from "@/stores/connectivity-store";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -191,6 +192,7 @@ export async function runSearch(
     }
 
     const fetchOptions = {
+      ...(isLockedProjectId(projectId) ? { bypassCache: true } : {}),
       advancedSearchBundleEnabled: settings.advancedSearchBundleEnabled,
       waybackFallbackEnabled: !isChat && settings.bundleWaybackFallback,
       ...(isChat ? { batchGraceSecs: 1, maxAttempts: 1 } : {}),
@@ -341,7 +343,7 @@ function selectFetchUrls(results: SearchResult[], limit: number): string[] {
   const deferred: string[] = [];
 
   for (const result of results) {
-    let host = "";
+    let host: string;
     try {
       host = new URL(result.url).hostname.replace(/^www\./, "").toLowerCase();
     } catch {

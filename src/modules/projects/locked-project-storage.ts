@@ -42,7 +42,7 @@ const MEMORY_KIND: VaultRecordKind = "memory";
 const DRAFT_KIND: VaultRecordKind = "draft";
 
 const saveQueueByProject = new Map<string, Promise<void>>();
-const lastSavedRevision = new Map<string, number>();
+const savedConversationRecords = new WeakSet<Conversation>();
 
 function conversationKey(projectId: string, conversationId: string): string {
   return `conversation:${projectId}:${conversationId}`;
@@ -113,6 +113,7 @@ function purgeProjectFromSharedStores(projectId: string): void {
           : chat.activeConversationId,
     });
   }
+  if (!useAgentStore.getState().sessions.some((session) => session.projectId === projectId)) return;
   useAgentStore.setState((state) => {
     const sessions = state.sessions.filter((session) => session.projectId !== projectId);
     if (sessions.length === state.sessions.length) return state;
@@ -155,7 +156,9 @@ export async function listLockedConversations(projectId: string): Promise<Conver
       CONVERSATION_KIND,
       summary.id,
     );
-    if (conversation) conversations.push(conversation);
+    if (!conversation) throw new Error("A saved chat could not be restored.");
+    savedConversationRecords.add(conversation);
+    conversations.push(conversation);
   }
   return conversations.sort((left, right) => right.updatedAt - left.updatedAt);
 }
@@ -179,26 +182,28 @@ export function saveLockedConversations(
     .catch(() => undefined)
     .then(async () => {
       const currentGeneration = useVaultSessionStore.getState().generationFor(projectId);
-      if (currentGeneration == null) return;
+      if (currentGeneration !== generation) throw new Error("Project locked before its chats could be saved.");
       const scoped = conversations.filter((conversation) => conversation.projectId === projectId);
       const keep = new Set(scoped.map((conversation) => conversation.id));
       // Delete records whose conversations were removed while unlocked.
       const { listVaultRecords } = await import("@/lib/project-vault");
       const existing = await listVaultRecords(projectId, currentGeneration, CONVERSATION_KIND);
-      for (const summary of existing) {
-        if (!keep.has(summary.id)) {
-          await deleteVaultRecord(projectId, currentGeneration, CONVERSATION_KIND, summary.id);
-        }
-      }
+      const existingIds = new Set(existing.map((record) => record.id));
       for (const conversation of scoped) {
-        const revision = await writeVaultRecord(
+        if (existingIds.has(conversation.id) && savedConversationRecords.has(conversation)) continue;
+        await writeVaultRecord(
           projectId,
           currentGeneration,
           CONVERSATION_KIND,
           conversation.id,
           conversation,
         );
-        lastSavedRevision.set(conversationKey(projectId, conversation.id), revision);
+        savedConversationRecords.add(conversation);
+      }
+      for (const summary of existing) {
+        if (!keep.has(summary.id)) {
+          await deleteVaultRecord(projectId, currentGeneration, CONVERSATION_KIND, summary.id);
+        }
       }
     });
   saveQueueByProject.set(
@@ -206,6 +211,35 @@ export function saveLockedConversations(
     next.catch(() => undefined),
   );
   return next;
+}
+
+let conversationSavesInitialized = false;
+
+export function initializeLockedConversationSaves(): void {
+  if (conversationSavesInitialized) return;
+  conversationSavesInitialized = true;
+  useChatStore.subscribe((state, previous) => {
+    if (state.conversations === previous.conversations) return;
+    const vault = useVaultSessionStore.getState();
+    for (const projectId of Object.keys(vault.sessions)) {
+      if (vault.phaseFor(projectId) !== "unlocked") continue;
+      const before = previous.conversations.filter((chat) => chat.projectId === projectId);
+      const after = state.conversations.filter((chat) => chat.projectId === projectId);
+      if (before.length === after.length && before.every((chat, index) => chat === after[index])) continue;
+      const generation = vault.generationFor(projectId);
+      void saveLockedConversations(projectId, after).then(() => {
+        const current = useVaultSessionStore.getState();
+        if (current.generationFor(projectId) === generation && current.phaseFor(projectId) === "unlocked") {
+          current.setError(projectId, undefined);
+        }
+      }, () => {
+        const current = useVaultSessionStore.getState();
+        if (current.generationFor(projectId) === generation) {
+          current.setError(projectId, "Could not save project chats to the vault.");
+        }
+      });
+    }
+  });
 }
 
 export async function flushLockedConversationSaves(): Promise<void> {
@@ -255,7 +289,7 @@ export async function saveLockedMemories(
     .catch(() => undefined)
     .then(async () => {
       const current = useVaultSessionStore.getState().generationFor(projectId);
-      if (current == null) return;
+      if (current !== generation) throw new Error("Project locked before its memories could be saved.");
       const scoped = records.filter((record) => record.projectId === projectId);
       const keep = new Set(scoped.map((record) => record.id));
       const { listVaultRecords } = await import("@/lib/project-vault");
@@ -331,7 +365,4 @@ export function forgetLockedProject(projectId: string): void {
   forgetLockedProjectId(projectId);
   saveQueueByProject.delete(projectId);
   saveQueueByProject.delete(`memory:${projectId}`);
-  for (const key of [...lastSavedRevision.keys()]) {
-    if (key.startsWith(`conversation:${projectId}:`)) lastSavedRevision.delete(key);
-  }
 }

@@ -596,15 +596,21 @@ pub async fn fetch_and_extract_pages(
     timeout_secs: u64,
     max_chars_per_source: usize,
     cache_dir: PathBuf,
+    bypass_cache: Option<bool>,
     advanced_search_bundle_enabled: Option<bool>,
     wayback_fallback_enabled: Option<bool>,
     batch_grace_secs: Option<u64>,
     max_attempts: Option<u32>,
 ) -> Result<Vec<FetchedPage>, String> {
-    if cache_dir.as_os_str().is_empty() {
-        return Err("Cache directory is required".into());
-    }
-    validate_cache_dir(&cache_dir, &app)?;
+    let cache_dir = if bypass_cache.unwrap_or(false) {
+        PathBuf::new()
+    } else {
+        if cache_dir.as_os_str().is_empty() {
+            return Err("Cache directory is required".into());
+        }
+        validate_cache_dir(&cache_dir, &app)?;
+        cache_dir
+    };
     let sem_concurrency = concurrency.clamp(1, 16);
     let semaphore = std::sync::Arc::new(Semaphore::new(sem_concurrency));
     let max_chars = max_chars_per_source.clamp(500, 50_000);

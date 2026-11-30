@@ -47,6 +47,13 @@ describe("encrypted Pi conversation history", () => {
     expect(saved?.agentSession?.projectId).toBe("new");
     expect(saved?.messages.map((message) => message.content)).toEqual(["Question", "Answer"]);
   });
+  it("persists a renamed chat and its Pi session title", () => {
+    useAgentStore.setState({ sessions: [{ ...session, status: "stopped" }] });
+    useAgentStore.getState().renameChat(session.id, "  Renamed chat  ");
+    const saved = useChatStore.getState().conversations.find((item) => item.id === session.id);
+    expect(saved).toMatchObject({ title: "Renamed chat", agentSession: { title: "Renamed chat" } });
+  });
+
   it("keeps a request's Skill record in the saved conversation", () => {
     const invocation = { id: "skill.pdf-tools.abcd1234", name: "PDF tools", slug: "pdf-tools", contentHash: "hash-v1", instructions: "Read the reference first.", scope: "turn" as const };
     const withSkill: AgentSession = { ...session, events: [{ id: "u", type: "status", title: "Prompt", detail: "Question", at: 1, skillInvocations: [invocation] }, { id: "a", type: "output", title: "Pi", detail: "Answer", at: 2 }] };

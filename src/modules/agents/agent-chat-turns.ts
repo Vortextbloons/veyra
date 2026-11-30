@@ -8,6 +8,7 @@ export type AgentChatTurnModel = {
   title?: string;
   kind?: "reasoning" | "tool" | "step";
   pending?: boolean;
+  toolStatus?: AgentEvent["toolStatus"];
   animate?: boolean;
   /** Provider-qualified model id (e.g. "lmstudio/qwen2.5-7b"). */
   model?: string;
@@ -116,11 +117,13 @@ export function buildAgentChatTurns(
         turns[existingIndex] = {
           ...current,
           title: evt.title || current.title,
+          toolStatus: evt.toolStatus ?? current.toolStatus,
           content: content || current.content || "Running tool",
         };
       } else {
         turns.push({
-          id: evt.toolCallId ?? evt.id,
+          id: evt.id,
+          toolStatus: evt.toolStatus,
           role: "assistant",
           kind: "tool",
           title: evt.title,

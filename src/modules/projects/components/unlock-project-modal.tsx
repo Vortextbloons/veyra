@@ -49,7 +49,12 @@ export function UnlockProjectModal({
     try {
       await unlock(projectId, password);
       // Load the vault's project details before the caller renders the project.
-      await absorb(projectId);
+      try {
+        await absorb(projectId);
+      } catch (cause) {
+        await useVaultSessionStore.getState().lock(projectId);
+        throw cause;
+      }
       if (!mounted.current) return;
       setPassword("");
       onUnlocked?.();

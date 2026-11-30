@@ -31,6 +31,8 @@ export type AgentEvent = {
   at: number;
   sequence?: number;
   toolCallId?: string;
+  toolStatus?: "running" | "completed" | "failed";
+  toolStarted?: boolean;
   attachments?: MessageAttachment[];
   /** Skills applied to this request, stored so edits cannot rewrite history. */
   skillInvocations?: SkillInvocation[];
