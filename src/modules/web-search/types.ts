@@ -90,6 +90,8 @@ export type SearchContextBundle = {
     fused: boolean;
     fallbackUsed: boolean;
     degraded?: boolean;
+    /** Bounded, human-readable notes about degraded paths taken during this run. */
+    degradationNotes?: string[];
   };
 };
 

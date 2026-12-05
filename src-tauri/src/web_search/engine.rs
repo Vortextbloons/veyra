@@ -9,6 +9,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -43,6 +44,16 @@ pub struct SearchEngineStatus {
     pub url: Option<String>,
     pub message: Option<String>,
     pub log_path: String,
+}
+
+/// Last `max_chars` Unicode scalars, always sliced on a valid UTF-8 boundary.
+fn log_char_tail(text: &str, max_chars: usize) -> &str {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return text;
+    }
+    let start = crate::web_search::fetch_utils::byte_index_at_char_limit(text, total - max_chars);
+    &text[start..]
 }
 
 struct EngineEndpoint {
@@ -127,6 +138,7 @@ struct EngineInner {
     endpoint: parking_lot::Mutex<Option<EngineEndpoint>>,
     mcp_client: tokio::sync::Mutex<Option<McpClientEntry>>,
     start_lock: tokio::sync::Mutex<()>,
+    prewarm_started: AtomicBool,
     #[cfg(target_os = "windows")]
     job: parking_lot::Mutex<Option<EngineJob>>,
 }
@@ -158,6 +170,7 @@ impl SearchEngineState {
                 endpoint: parking_lot::Mutex::new(None),
                 mcp_client: tokio::sync::Mutex::new(None),
                 start_lock: tokio::sync::Mutex::new(()),
+                prewarm_started: AtomicBool::new(false),
                 #[cfg(target_os = "windows")]
                 job: parking_lot::Mutex::new(None),
             }),
@@ -174,14 +187,25 @@ impl SearchEngineState {
     }
 
     /// Pre-warm the search engine and its persistent MCP session in the
-    /// background after a short delay so app startup stays snappy.
+    /// background after a short delay. Only called once internet features are
+    /// enabled; an explicit search starts the engine on demand regardless.
     pub fn spawn_prewarm(&self) {
+        if !crate::connectivity::commands::network_access_allowed()
+            || self.inner.prewarm_started.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
         if engine_directory(&self.inner.app).is_err() {
+            self.inner.prewarm_started.store(false, Ordering::Release);
             return;
         }
         let inner = Arc::clone(&self.inner);
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(1_500)).await;
+            if !crate::connectivity::commands::network_access_allowed() {
+                inner.prewarm_started.store(false, Ordering::Release);
+                return;
+            }
             if let Ok(_url) = inner.ensure_ready().await {
                 let endpoint = inner.endpoint.lock().as_ref().map(|ep| EngineEndpoint {
                     url: ep.url.clone(),
@@ -222,11 +246,7 @@ impl SearchEngineState {
         }
         let content = std::fs::read_to_string(&path)
             .map_err(|error| format!("Could not read search engine log: {error}"))?;
-        if content.len() <= max_chars {
-            return Ok(content);
-        }
-        let start = content.len().saturating_sub(max_chars);
-        Ok(content[start..].to_string())
+        Ok(log_char_tail(&content, max_chars).to_string())
     }
 }
 
@@ -626,8 +646,7 @@ fn log_tail(path: Option<&Path>, max_chars: usize) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    let start = trimmed.len().saturating_sub(max_chars);
-    format!("Search engine log:\n{}", &trimmed[start..])
+    format!("Search engine log:\n{}", log_char_tail(trimmed, max_chars))
 }
 
 // ── MCP bridge ─────────────────────────────────────────────────────────────
@@ -896,6 +915,7 @@ pub async fn web_search(
     limit: Option<usize>,
     intent: Option<String>,
 ) -> Result<TauriSearchResponse, String> {
+    crate::connectivity::commands::ensure_network_access()?;
     let query = query.trim();
     if query.is_empty() {
         return Err("Search query is empty.".into());
@@ -957,6 +977,15 @@ pub async fn web_search(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn log_tails_preserve_unicode_char_boundaries() {
+        let text = format!("{}é", "abc".repeat(20));
+        let tail = log_char_tail(&text, 3);
+        assert_eq!(tail.chars().count(), 3);
+        assert!(tail.ends_with('é'));
+        assert_eq!(log_char_tail("café", 10), "café");
+    }
 
     #[test]
     fn maps_veyra_intents_to_engine_intents() {

@@ -19,8 +19,8 @@ vi.mock("@/modules/permissions/components/permission-mode-control", () => ({
   },
 }));
 
-vi.mock("@/components/settings/permissions-settings", () => ({
-  PermissionsSettings: () => null,
+vi.mock("@/components/settings/tools-settings", () => ({
+  ToolsAndAccessSettings: () => null,
 }));
 
 /**
@@ -29,8 +29,8 @@ vi.mock("@/components/settings/permissions-settings", () => ({
  */
 describe("permission UI wiring", () => {
   it("exports the settings surface", async () => {
-    const mod = await import("@/components/settings/permissions-settings");
-    expect(typeof mod.PermissionsSettings).toBe("function");
+    const mod = await import("@/components/settings/tools-settings");
+    expect(typeof mod.ToolsAndAccessSettings).toBe("function");
   });
 
   it("provides a cards component and a mode control", async () => {

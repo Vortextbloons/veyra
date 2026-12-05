@@ -15,6 +15,22 @@ function request(name: string, args: Record<string, unknown>) { return { title: 
 function bridge(signal = new AbortController().signal) { return createPiChatTools({ sessionId: "session", scopeId: "session", signal, webSearchEnabled: true, onOutput: vi.fn() }); }
 
 describe("Pi host tool routing", () => {
+  it("publishes validated interactive HTML as a preview and respects the live toggle", async () => {
+    const onOutput = vi.fn();
+    const tools = createPiChatTools({ sessionId: "session", scopeId: "session", signal: new AbortController().signal, webSearchEnabled: false, onOutput });
+    const html = '<button onclick="this.textContent = 2">1</button>';
+
+    expect(await tools.handle(request("preview_html", { title: "Counter", html, height: 180 }))).toContain("Preview displayed inline");
+    expect(onOutput).toHaveBeenCalledWith(expect.objectContaining({
+      htmlPreview: expect.objectContaining({ title: "Counter", html, height: 180 }),
+    }));
+    expect(await tools.handle(request("preview_html", { title: "Invalid", html, height: 900 }))).toContain("between 120 and 720");
+    expect(await tools.handle(request("preview_html", { title: "Large", html: "é".repeat(300_000) }))).toContain("512 KiB");
+    useSettingsStore.setState({ artifactsEnabled: false });
+    expect(await tools.handle(request("preview_html", { title: "Disabled", html }))).toContain("no longer enabled");
+    expect(onOutput).toHaveBeenCalledTimes(1);
+  });
+
   beforeEach(() => {
     mocks.search.mockReset().mockResolvedValue({});
     mocks.execute.mockReset().mockResolvedValue({ logs: [], result: 42 });
@@ -39,6 +55,21 @@ describe("Pi host tool routing", () => {
     useConnectivityStore.setState({ effectiveConnectivity: "offline" });
     expect(await tools.handle(request("web_search", { query: "second query" }))).toContain("no longer enabled");
     expect(mocks.search).toHaveBeenCalledTimes(1);
+  });
+  it("forwards whitelisted intents so the orchestrator can use vertical lanes", async () => {
+    const tools = bridge();
+    expect(await tools.handle(request("web_search", { query: "rust async", intent: "code" }))).toBe("Evidence with source links");
+    expect(mocks.search).toHaveBeenCalledWith("rust async", expect.objectContaining({
+      request: { query: "rust async", intent: "code" },
+    }));
+
+    await tools.handle(request("web_search", { query: "paper", intent: "academic" }));
+    expect(mocks.search).toHaveBeenLastCalledWith("paper", expect.objectContaining({
+      request: { query: "paper", intent: "academic" },
+    }));
+
+    await tools.handle(request("web_search", { query: "news", intent: "not-an-intent" }));
+    expect(mocks.search).toHaveBeenLastCalledWith("news", expect.objectContaining({ request: { query: "news" } }));
   });
   it("rejects unadvertised tools and skips aborted requests", async () => {
     expect(await bridge().handle(request("bash", { command: "echo test" }))).toContain("no longer enabled");

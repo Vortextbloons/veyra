@@ -4,7 +4,7 @@ import {
   artifactDownloadName,
   normalizeArtifact,
 } from "@/modules/chat/artifact";
-import { ArtifactBlock } from "@/modules/chat/components/artifact-block";
+import { ArtifactBlock, InlineHtmlPreview } from "@/modules/chat/components/artifact-block";
 import { buildProviderTools, CREATE_ARTIFACT_TOOL_NAME } from "@/lib/tool-registry";
 
 describe("artifact validation", () => {
@@ -62,6 +62,20 @@ describe("artifact validation", () => {
       />,
     );
 
+    expect(markup).toContain('sandbox="allow-scripts"');
+    expect(markup).not.toContain("allow-same-origin");
+  });
+
+  it("renders compact inline HTML with the preview theme and sandbox", () => {
+    const markup = renderToStaticMarkup(<InlineHtmlPreview preview={{
+      id: "preview",
+      title: "Activity",
+      html: "<svg></svg>",
+      height: 240,
+    }} />);
+    expect(markup).toContain('title="Activity"');
+    expect(markup).toContain("height:240px");
+    expect(markup).toContain("--veyra-accent");
     expect(markup).toContain('sandbox="allow-scripts"');
     expect(markup).not.toContain("allow-same-origin");
   });

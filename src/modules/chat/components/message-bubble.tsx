@@ -11,7 +11,7 @@ import { MessageToolbar } from "@/modules/chat/components/message-toolbar";
 import { ThinkingIndicator } from "@/modules/chat/components/thinking-indicator";
 import { type MessageAttachment } from "@/lib/message-attachments";
 import { FilePreviewModal } from "@/modules/chat/components/file-preview-modal";
-import { ArtifactBlock } from "@/modules/chat/components/artifact-block";
+import { ArtifactBlock, InlineHtmlPreview } from "@/modules/chat/components/artifact-block";
 
 // The OpenUI Lang renderer is only needed for turns that carry an interactive
 // answer, so it stays out of the main chat bundle.
@@ -168,6 +168,7 @@ export const MessageBubble = memo(function MessageBubble({
           </Suspense>
         )}
         {message.artifact && <ArtifactBlock artifact={message.artifact} messageId={message.id} />}
+        {message.htmlPreview && <InlineHtmlPreview preview={message.htmlPreview} />}
         </div>
         {Boolean(body) && (
           <MessageToolbar

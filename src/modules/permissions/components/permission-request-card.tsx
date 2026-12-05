@@ -15,6 +15,7 @@ const TOOL_LABELS: Record<string, string> = {
   web_search: "Web search",
   code_execution: "Run code",
   create_artifact: "Create artifact",
+  preview_html: "Display HTML preview",
 };
 
 function toolLabel(name: string): string {

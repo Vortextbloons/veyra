@@ -401,6 +401,7 @@ describe("agent memory integration", () => {
     });
     expect(roomy).toContain("User prefers pnpm.");
     expect(roomy).toContain("Previous session transcript");
+    expect(roomy.indexOf("Previous session transcript")).toBeLessThan(roomy.indexOf("User prefers pnpm."));
     expect(roomy.indexOf("User prefers pnpm.")).toBeLessThan(roomy.indexOf("Do the task"));
 
     const oversizedRequest = "x".repeat(200);

@@ -228,7 +228,7 @@ function parsePiEvent(raw: { stream: "stdout" | "stderr"; line: string; sequence
         const toolName = typeof parsed.toolName === "string" ? parsed.toolName : "tool";
         const toolCallId = parseToolCallId(parsed);
         const args = asRecord(parsed.args);
-        return { ...event("tool", toolName, toolDetail(args, null, false), toolCallId, raw.sequence), toolStatus: "running", toolStarted: true };
+        return { ...event("tool", toolName, toolDetail(args, null, false), toolCallId, raw.sequence), toolStatus: "running", toolStarted: true, toolArgs: args ?? undefined };
       }
 
       case "tool_execution_update": {
@@ -419,6 +419,7 @@ export const useAgentStore = create<AgentStore>()(
           events: conversation.messages.filter((message) => message.role === "user" || message.role === "assistant").map((message) => ({
             id: message.id, type: message.role === "user" ? "status" : "output",
             title: message.role === "user" ? "Prompt" : "Pi", detail: message.content, at: message.timestamp, attachments: message.attachments, skillInvocations: message.skillInvocations, artifact: message.artifact, interactiveAnswer: message.interactiveAnswer,
+            htmlPreview: message.htmlPreview,
           })),
         };
         set((state) => ({ sessions: [imported, ...state.sessions], activeSessionId: id, projectPath }));
@@ -698,6 +699,8 @@ export const useAgentStore = create<AgentStore>()(
             catalogue,
             userPrompt,
           ].filter(Boolean).join("\n\n");
+          const piStartedAt = performance.now();
+          let firstTokenMs: number | undefined;
           const result = await runPiAgent(
             {
               sessionId: id,
@@ -730,6 +733,7 @@ export const useAgentStore = create<AgentStore>()(
               const parsedEvent = parsePiEvent(rawEvent);
               if (!parsedEvent || abortController.signal.aborted) return;
               if (isStreamingDelta(parsedEvent)) {
+                firstTokenMs ??= Math.round(performance.now() - piStartedAt);
                 if (pendingDelta && pendingDelta.type !== parsedEvent.type) flushDelta();
                 if (pendingDelta) {
                   pendingDelta.detail = (pendingDelta.detail ?? "") + parsedEvent.detail;
@@ -750,7 +754,7 @@ export const useAgentStore = create<AgentStore>()(
                     return {
                       sessions: patchSession(state.sessions, id, {
                         contextTokens: tokens,
-                        contextUsage: parsedEvent.contextUsage,
+                        contextUsage: parsedEvent.contextUsage && { ...parsedEvent.contextUsage, firstTokenMs },
                       }),
                     };
                   });

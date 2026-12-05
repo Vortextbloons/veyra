@@ -2,9 +2,21 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{OnceLock, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CACHE_CAP_BYTES: u64 = 50 * 1024 * 1024;
+const PRUNE_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const WRITES_BETWEEN_PRUNES: u32 = 24;
+
+static WRITES_SINCE_PRUNE: AtomicU32 = AtomicU32::new(0);
+static PRUNE_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn last_prune() -> &'static Mutex<Instant> {
+    static LAST: OnceLock<Mutex<Instant>> = OnceLock::new();
+    LAST.get_or_init(|| Mutex::new(Instant::now() - PRUNE_INTERVAL))
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct CachedEntry {
@@ -85,8 +97,45 @@ pub fn write(
     let json = serde_json::to_string(entry).map_err(|e| e.to_string())?;
     fs::write(&tmp, json).map_err(|e| format!("Failed to write cache entry: {e}"))?;
     fs::rename(&tmp, &path).map_err(|e| format!("Failed to commit cache entry: {e}"))?;
-    prune_to_cap(cache_dir);
+    maybe_schedule_prune(cache_dir);
     Ok(())
+}
+
+/// A full `read_dir` + metadata sweep on every write is wasteful and used to
+/// run synchronously on tokio workers. Prune at most once per interval and do
+/// the scan on a short-lived background thread instead.
+fn maybe_schedule_prune(cache_dir: &Path) {
+    if WRITES_SINCE_PRUNE.fetch_add(1, Ordering::Relaxed) + 1 < WRITES_BETWEEN_PRUNES {
+        return;
+    }
+
+    let Ok(mut last) = last_prune().lock() else {
+        return;
+    };
+    if last.elapsed() < PRUNE_INTERVAL {
+        return;
+    }
+    *last = Instant::now();
+    drop(last);
+
+    if PRUNE_RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    WRITES_SINCE_PRUNE.store(0, Ordering::Relaxed);
+
+    let dir = cache_dir.to_path_buf();
+    let spawned = std::thread::Builder::new()
+        .name("veyra-cache-prune".into())
+        .spawn(move || {
+            prune_to_cap(&dir);
+            PRUNE_RUNNING.store(false, Ordering::Release);
+        });
+    if spawned.is_err() {
+        PRUNE_RUNNING.store(false, Ordering::Release);
+    }
 }
 
 pub fn clear(cache_dir: &Path) -> Result<(), String> {

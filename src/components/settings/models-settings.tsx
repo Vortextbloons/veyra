@@ -16,7 +16,6 @@ import {
 
 export function ModelsSettings() {
   const providers = useProviderStore((s) => s.providers);
-  const cloudProviders = useProviderStore((s) => s.cloudProviders);
   const selectedProvider = useProviderStore((s) => s.selectedProvider);
   const models = useProviderStore((s) => s.models);
   const selectedModel = useProviderStore((s) => s.selectedModel);
@@ -25,9 +24,6 @@ export function ModelsSettings() {
   const reconnectProvider = useProviderStore((s) => s.reconnectProvider);
   const startProviderServer = useProviderStore((s) => s.startProviderServer);
   const setSelectedModel = useProviderStore((s) => s.setSelectedModel);
-
-  const favoriteModels = useSettingsStore((s) => s.favoriteModels);
-  const toggleFavoriteModel = useSettingsStore((s) => s.toggleFavoriteModel);
 
   const defaultTemperature = useSettingsStore((s) => s.defaultTemperature);
   const setDefaultTemperature = useSettingsStore((s) => s.setDefaultTemperature);
@@ -45,16 +41,18 @@ export function ModelsSettings() {
   const setDefaultReservedOutputTokens = useSettingsStore((s) => s.setDefaultReservedOutputTokens);
 
   const currentProvider = providers.find((p) => p.id === selectedProvider);
-  const currentBaseUrl = cloudProviders.find((p) => p.id === selectedProvider)?.baseUrl;
+  const localProvider = providers.find((p) => p.id === "lm-studio");
   const isConnected = currentProvider?.status === "connected";
   const isConnecting = connectionPhase === "connecting";
-  const favorites = models.filter((model) => favoriteModels.includes(model.id));
+  const localConnected = localProvider?.status === "connected";
+  const localStatus = localConnected ? "connected" : isConnecting ? "connecting" : "disconnected";
+  const showLocalError = selectedProvider === "lm-studio" && connectionError;
 
   return (
     <div className="space-y-8">
       <SettingsHeader
         title="Models"
-        description="Connect providers, choose favorites, and tune how models sample and spend context."
+        description="Connect a local or cloud provider. Star models from the picker in chat; advanced sampling and token settings live below."
         actions={
           <span
             className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[12px] ${
@@ -82,42 +80,68 @@ export function ModelsSettings() {
         }
       />
 
-      <CloudProvidersSettings />
-
-      <SettingsPanel title="Active provider">
+      <SettingsPanel
+        title="Local connection"
+        description="LM Studio runs models on this machine. Prompts stay here unless you switch to a cloud provider."
+      >
         <SettingsCard>
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div className="min-w-0">
-              <p className="text-[13.5px] font-medium text-white">
-                {currentProvider?.name ?? "Unknown provider"}
-              </p>
-              <p className="mt-0.5 truncate font-mono text-[11.5px] text-[var(--color-text-dim)]">
-                {currentBaseUrl ?? (selectedProvider === "lm-studio" ? "Local server on this machine" : "No endpoint configured")}
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[13.5px] font-medium text-white">{localProvider?.name ?? "LM Studio"}</p>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] ${
+                    localConnected
+                      ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                      : localStatus === "connecting"
+                        ? "border-amber-500/25 bg-amber-500/10 text-amber-200"
+                        : "border-red-500/25 bg-red-500/10 text-red-300"
+                  }`}
+                >
+                  <span
+                    className={`size-1.5 rounded-full ${
+                      localConnected
+                        ? "bg-emerald-400"
+                        : localStatus === "connecting"
+                          ? "animate-pulse bg-amber-400"
+                          : "bg-red-400"
+                    }`}
+                  />
+                  {localStatus}
+                </span>
+                {selectedProvider === "lm-studio" && (
+                  <span className="text-[11.5px] text-[var(--color-text-dim)]">active</span>
+                )}
+              </div>
+              <p className="mt-0.5 font-mono text-[11.5px] text-[var(--color-text-dim)]">
+                Local server on this machine
               </p>
               <p className="mt-1 text-[12.5px] text-[var(--color-text-dim)]">
-                {selectedModel ? `Using ${selectedModel}` : "No model selected"}
+                {selectedProvider === "lm-studio" && selectedModel
+                  ? `Using ${selectedModel}`
+                  : "Load a model in LM Studio to list it here."}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => void reconnectProvider()}
-                disabled={isConnecting}
+                onClick={() => void reconnectProvider("lm-studio")}
+                disabled={selectedProvider === "lm-studio" && isConnecting}
                 className={settingsButtonClass}
               >
                 Reconnect
               </button>
               <button
                 type="button"
-                onClick={() => void startProviderServer()}
-                disabled={isConnecting}
+                onClick={() => void startProviderServer("lm-studio")}
+                disabled={selectedProvider === "lm-studio" && isConnecting}
                 className={settingsButtonClass}
               >
                 Start server
               </button>
             </div>
           </div>
-          {connectionError && (
+          {showLocalError && (
             <div className="flex items-start gap-2 border-t border-red-500/20 bg-red-500/[0.07] px-5 py-3 text-[12.5px] leading-relaxed text-red-200">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
               <span>{connectionError}</span>
@@ -126,54 +150,24 @@ export function ModelsSettings() {
         </SettingsCard>
       </SettingsPanel>
 
-      <SettingsPanel
-        title="Favorite models"
-        description="Favorites stay at the top of the model picker in chat and in the override list below."
-      >
-        <SettingsCard>
-          {favorites.length === 0 ? (
-            <EmptyState
-              icon={<Star className="size-5" />}
-              title="No favorites yet"
-              description="Star a model below, or from the model picker in chat."
-            />
-          ) : (
-            <div className="divide-y divide-[var(--color-border)]">
-              {favorites.map((model) => (
-                <div key={model.id} className="flex items-center gap-3 px-5 py-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-medium text-white">{model.name}</p>
-                    <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11.5px] text-[var(--color-text-dim)]">
-                      {model.size && <span>{model.size}</span>}
-                      {model.size && model.contextWindow && <span className="opacity-40">/</span>}
-                      {model.contextWindow && <span>{formatWindow(model.contextWindow)} context</span>}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${model.name} from favorites`}
-                    onClick={() => toggleFavoriteModel(model.id)}
-                    className="grid size-8 place-items-center rounded-lg text-amber-400 transition-colors hover:bg-white/[0.06]"
-                  >
-                    <Star className="size-4" fill="currentColor" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </SettingsCard>
-      </SettingsPanel>
+      <CloudProvidersSettings />
 
       <SettingsPanel
-        title="Global defaults"
-        description="Applied to every model that has no override. Models decide how much of this they honor."
+        title="Advanced model settings"
+        description="Sampling, token budgets, and per-model overrides. Models decide how much of this they honor."
       >
-        <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-          <SettingsCard>
+        <div className="space-y-8">
+          <section>
+            <h3 className="mb-1 text-[13px] font-semibold text-white">Global defaults</h3>
+            <p className="mb-3 text-[12.5px] leading-relaxed text-[var(--color-text-dim)]">
+              Applied to every model that has no override.
+            </p>
+            <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <SettingsCard className="flex h-full flex-col">
             <div className="border-b border-[var(--color-border)] px-5 py-3">
               <p className="text-[13px] font-medium text-white">Sampling</p>
             </div>
-            <div className="space-y-5 px-5 py-4">
+            <div className="flex flex-1 flex-col justify-between gap-5 px-5 py-4">
               <SliderControl
                 label="Temperature"
                 description="Lower is more focused, higher is more creative."
@@ -207,11 +201,11 @@ export function ModelsSettings() {
             </div>
           </SettingsCard>
 
-          <SettingsCard>
+          <SettingsCard className="flex h-full flex-col">
             <div className="border-b border-[var(--color-border)] px-5 py-3">
               <p className="text-[13px] font-medium text-white">Output</p>
             </div>
-            <div className="space-y-5 px-5 py-4">
+            <div className="flex flex-1 flex-col justify-between gap-5 px-5 py-4">
               <SliderControl
                 label="Max output tokens"
                 description="Upper bound on a single reply. 0 leaves it to the model."
@@ -229,11 +223,11 @@ export function ModelsSettings() {
             </div>
           </SettingsCard>
 
-          <SettingsCard>
+          <SettingsCard className="flex h-full flex-col">
             <div className="border-b border-[var(--color-border)] px-5 py-3">
               <p className="text-[13px] font-medium text-white">Context</p>
             </div>
-            <div className="space-y-5 px-5 py-4">
+            <div className="flex flex-1 flex-col justify-between gap-5 px-5 py-4">
               <SliderControl
                 label="Conversation context window"
                 description="Auto uses the loaded model's own window."
@@ -258,18 +252,17 @@ export function ModelsSettings() {
               />
             </div>
           </SettingsCard>
-        </div>
-      </SettingsPanel>
+            </div>
+          </section>
 
-      <SettingsPanel
-        title="Per-model overrides"
-        description={
-          models.length > 0
-            ? `${models.length} model${models.length === 1 ? "" : "s"} available from ${currentProvider?.name ?? "the active provider"}. Expand one to tune it.`
-            : "Override global defaults for a single model."
-        }
-      >
-        {models.length === 0 ? (
+          <section>
+            <h3 className="mb-1 text-[13px] font-semibold text-white">Per-model overrides</h3>
+            <p className="mb-3 text-[12.5px] leading-relaxed text-[var(--color-text-dim)]">
+              {models.length > 0
+                ? `${models.length} model${models.length === 1 ? "" : "s"} available from ${currentProvider?.name ?? "the active provider"}. Expand one to tune it.`
+                : "Override the global defaults for a single model."}
+            </p>
+            {models.length === 0 ? (
           <SettingsCard>
             <EmptyState
               title={isConnected ? "No models found" : "Connect a provider first"}
@@ -293,7 +286,9 @@ export function ModelsSettings() {
               ))}
             </div>
           </SettingsCard>
-        )}
+            )}
+          </section>
+        </div>
       </SettingsPanel>
     </div>
   );
@@ -470,7 +465,7 @@ function ModelOverrideRow({
             <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
               <p className="text-[13px] font-medium text-white">System prompt override</p>
               <p className="text-[11.5px] text-[var(--color-text-dim)]">
-                Replaces the Chat tab prompt for this model.
+                Replaces the Chat defaults prompt for this model.
               </p>
             </div>
             <textarea
@@ -480,8 +475,8 @@ function ModelOverrideRow({
               spellCheck={false}
               placeholder={
                 resolved.systemPrompt
-                  ? "Leave empty to use the Chat tab prompt"
-                  : "No prompt set in Chat settings"
+                  ? "Leave empty to use the Chat defaults prompt"
+                  : "No prompt set in Chat defaults"
               }
               className={`${settingsTextareaClass} max-w-[980px]`}
             />

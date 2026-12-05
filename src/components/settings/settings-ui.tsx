@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Check } from "lucide-react";
 
 /**
  * Shared settings layout primitives.
@@ -126,6 +127,41 @@ export function SettingRow({
       </div>
       <div className={`min-w-0 ${stack ? "" : "shrink-0"}`}>{children}</div>
     </div>
+  );
+}
+
+/** Native checkbox with a custom, theme-aware face that stays keyboard accessible. */
+export function SettingsCheckbox({
+  checked,
+  onChange,
+  label,
+  disabled = false,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  return (
+    <label className={`group relative inline-flex shrink-0 items-center ${disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer"}`}>
+      <input
+        type="checkbox"
+        aria-label={label}
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+        className="peer sr-only"
+      />
+      <span
+        className={`grid size-[18px] place-items-center rounded-[5px] border transition-[background-color,border-color,box-shadow] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--color-accent)]/50 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[var(--color-panel)] ${
+          checked
+            ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white"
+            : "border-[var(--color-border-strong)] bg-[var(--color-bg)] text-transparent group-hover:border-[var(--color-accent)]/60"
+        }`}
+      >
+        <Check className="size-3" strokeWidth={3} aria-hidden />
+      </span>
+    </label>
   );
 }
 

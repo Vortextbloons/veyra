@@ -2,6 +2,7 @@ import type { ContextTokenUsage } from "./context-usage";
 import { REASONING_LEVELS, type ReasoningLevel } from "@/lib/reasoning-capabilities";
 import type { MessageAttachment } from "@/lib/message-attachments";
 import type { Artifact } from "@/modules/chat/artifact";
+import type { HtmlPreview } from "@/modules/chat/html-preview";
 import type { InteractiveAnswer } from "@/modules/chat/interactive-answer";
 import type { SkillInvocation } from "@/modules/extensions/extension-types";
 
@@ -33,10 +34,13 @@ export type AgentEvent = {
   toolCallId?: string;
   toolStatus?: "running" | "completed" | "failed";
   toolStarted?: boolean;
+  /** Raw arguments, kept so tool rows can show a readable description. */
+  toolArgs?: Record<string, unknown>;
   attachments?: MessageAttachment[];
   /** Skills applied to this request, stored so edits cannot rewrite history. */
   skillInvocations?: SkillInvocation[];
   artifact?: Artifact;
+  htmlPreview?: HtmlPreview;
   interactiveAnswer?: InteractiveAnswer;
   contextUsage?: ContextTokenUsage;
 };

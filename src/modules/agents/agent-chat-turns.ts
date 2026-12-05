@@ -9,6 +9,9 @@ export type AgentChatTurnModel = {
   kind?: "reasoning" | "tool" | "step";
   pending?: boolean;
   toolStatus?: AgentEvent["toolStatus"];
+  toolArgs?: AgentEvent["toolArgs"];
+  /** When the tool started, for the timestamp on compact activity rows. */
+  at?: number;
   animate?: boolean;
   /** Provider-qualified model id (e.g. "lmstudio/qwen2.5-7b"). */
   model?: string;
@@ -16,6 +19,7 @@ export type AgentChatTurnModel = {
   /** Skills this request used, shown as chips on the user turn. */
   skillInvocations?: AgentEvent["skillInvocations"];
   artifact?: AgentEvent["artifact"];
+  htmlPreview?: AgentEvent["htmlPreview"];
   interactiveAnswer?: AgentEvent["interactiveAnswer"];
 };
 
@@ -24,6 +28,7 @@ function isAssistantReplyTurn(turn: AgentChatTurnModel | undefined): turn is Age
     turn?.role === "assistant" &&
     !turn.kind &&
     !turn.artifact &&
+    !turn.htmlPreview &&
     !turn.interactiveAnswer
   );
 }
@@ -41,6 +46,11 @@ export function buildAgentChatTurns(
   let previousEventType: AgentEvent["type"] | null = null;
 
   for (const evt of events) {
+    if (evt.htmlPreview) {
+      turns.push({ id: evt.id, role: "assistant", content: "", htmlPreview: evt.htmlPreview, model });
+      previousEventType = evt.type;
+      continue;
+    }
     if (evt.artifact || evt.interactiveAnswer) {
       turns.push({ id: evt.id, role: "assistant", content: evt.detail ?? "", artifact: evt.artifact, interactiveAnswer: evt.interactiveAnswer, model });
       previousEventType = evt.type;
@@ -118,12 +128,16 @@ export function buildAgentChatTurns(
           ...current,
           title: evt.title || current.title,
           toolStatus: evt.toolStatus ?? current.toolStatus,
+          toolArgs: current.toolArgs ?? evt.toolArgs,
+          at: current.at ?? evt.at,
           content: content || current.content || "Running tool",
         };
       } else {
         turns.push({
           id: evt.id,
           toolStatus: evt.toolStatus,
+          toolArgs: evt.toolArgs,
+          at: evt.at,
           role: "assistant",
           kind: "tool",
           title: evt.title,

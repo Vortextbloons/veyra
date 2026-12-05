@@ -92,7 +92,7 @@ export function SkillsLibrarySettings() {
   return (
     <div className="space-y-8">
       <SettingsHeader
-        title="Skills"
+        title="Manage skills"
         description="Reusable Markdown instructions you can apply to a message or pin to a chat. A Skill never runs code; it only tells the AI how to approach the work."
         actions={
           <>
@@ -315,8 +315,9 @@ export function SkillsLibrarySettings() {
       </SettingsPanel>
 
       <SettingsCallout tone="info">
-        A Skill applies to one message by default. Use <span className="font-medium text-white">Pin</span> on its chip,
-        or the Chat settings menu, to keep it on for every message in that chat.
+        Type <span className="font-medium text-white">/</span> in the composer to apply a Skill to one message. Use{" "}
+        <span className="font-medium text-white">Pin</span> on its chip, or the “This chat” menu, to keep it on for
+        every message in that chat.
       </SettingsCallout>
     </div>
   );

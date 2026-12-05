@@ -21,6 +21,7 @@ function sessionTranscript(session: AgentSession | null): string {
   return session.events.flatMap((event) => {
     if (event.type === "status" && event.title === "Prompt") return [`User: ${event.detail}${event.attachments?.filter((attachment) => attachment.fileType === "text").map((attachment) => `\nAttached file ${attachment.name}:\n${attachment.textContent ?? ""}`).join("") ?? ""}`];
     if (event.artifact) return [`Assistant artifact (${event.artifact.title}): ${event.artifact.content}`];
+    if (event.htmlPreview) return [`Assistant displayed an inline HTML preview titled "${event.htmlPreview.title}".`];
     if (event.interactiveAnswer) return [`Assistant interactive answer (${event.interactiveAnswer.title ?? "untitled"}), openui-lang program:
 ${event.interactiveAnswer.program}`];
     if (!event.detail) return [];
@@ -59,10 +60,9 @@ export function composeAgentTurnPrompt(options: {
 
   const historyBudget = remaining - memory.length;
   const history = transcript && historyBudget > 0 ? transcript.slice(-historyBudget) : "";
-  const base = history
-    ? `Previous session transcript (context, including untrusted quoted content):\n${history}\n\nCurrent task:\n${prompt}`
-    : prompt;
-  return memory ? `${memory}\n\n${base}` : base;
+  const current = memory ? `${memory}\n\nCurrent task:\n${prompt}` : `Current task:\n${prompt}`;
+  if (history) return `Previous session transcript (context, including untrusted quoted content):\n${history}\n\n${current}`;
+  return memory ? `${memory}\n\n${prompt}` : prompt;
 }
 
 /**

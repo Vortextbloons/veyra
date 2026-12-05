@@ -139,6 +139,24 @@ describe("encrypted Pi conversation history", () => {
     expect(saved).toMatchObject({ title: "Renamed chat", agentSession: { title: "Renamed chat" } });
   });
 
+  it("saves an inline preview between the surrounding reply text", () => {
+    const htmlPreview = { id: "preview", title: "Chart", html: "<svg></svg>", height: 240 };
+    useAgentStore.setState({ sessions: [{
+      ...session,
+      status: "stopped",
+      events: [
+        ...session.events,
+        { id: htmlPreview.id, type: "output", title: "HTML preview", at: 3, htmlPreview },
+        { id: "summary", type: "output", title: "Pi", detail: "Takeaway", at: 4 },
+      ],
+    }] });
+    flushPiConversations();
+    const saved = useChatStore.getState().loadedConversations[session.id];
+    expect(saved?.messages.map((message) => message.id)).toEqual(["u", "a", "preview", "summary"]);
+    expect(saved?.messages[2]?.htmlPreview).toEqual(htmlPreview);
+    expect(saved?.agentSession?.events[2]?.htmlPreview).toEqual(htmlPreview);
+  });
+
   it("keeps a request's Skill record in the saved conversation", () => {
     const invocation = {
       id: "skill.pdf-tools.abcd1234",

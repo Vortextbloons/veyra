@@ -98,6 +98,13 @@ export const PERMISSION_TOOL_CATALOGUE: PermissionToolDefinition[] = [
     native: false,
   },
   {
+    id: "preview_html",
+    label: "HTML previews",
+    description: "Display self-contained interactive HTML inside the reply.",
+    bridge: "host",
+    native: false,
+  },
+  {
     id: MCP_PROTECTED_CAPABILITY_ID,
     label: "MCP tools",
     description: "Any tool exposed by an MCP server. Server approvals still apply on top of this.",
@@ -156,7 +163,7 @@ export function enabledNativeTools(options: {
   return NATIVE_TOOLS.filter((tool) => isNativeToolEnabled(tool, options));
 }
 
-/** Tools whose per-chat toggle the composer and Chat settings show. */
+/** Tools whose per-chat toggle the composer's “This chat” menu shows. */
 export function toggleableNativeToolLabel(toolName: string): string {
   return toolName === "bash" ? "Bash commands" : toolName;
 }

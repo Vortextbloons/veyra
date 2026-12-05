@@ -53,8 +53,11 @@ function App() {
   const setSelectedModel = useProviderStore((state) => state.setSelectedModel);
 
   const activeNav = useSettingsStore((state) => state.activeNav);
+  const settingsSection = useSettingsStore((state) => state.settingsSection);
   const recentChatsCollapsed = useSettingsStore((state) => state.recentChatsCollapsed);
   const setActiveNav = useSettingsStore((state) => state.setActiveNav);
+  const openSettings = useSettingsStore((state) => state.openSettings);
+  const closeSettings = useSettingsStore((state) => state.closeSettings);
   const setRecentChatsCollapsed = useSettingsStore((state) => state.setRecentChatsCollapsed);
   const defaultWebSearchEnabled = useSettingsStore(
     (state) => state.defaultWebSearchEnabled,
@@ -63,8 +66,6 @@ function App() {
   const [webSearchEnabled, setWebSearchEnabled] = useState(defaultWebSearchEnabled);
   const webSearchAvailability = useIsFeatureAvailable("webSearch");
   const startProbeListener = useConnectivityStore((state) => state.startProbeListener);
-
-  const closeSettings = useCallback(() => setActiveNav("chat"), [setActiveNav]);
 
   // ── Startup / hydration ──────────────────────────────────────────────────
 
@@ -253,7 +254,8 @@ function App() {
         <PrimarySidebar
           activeNav={activeNav}
           onNavChange={(nav) => {
-            setActiveNav(nav);
+            if (nav === "settings") openSettings();
+            else setActiveNav(nav);
           }}
           onNewChat={handleNewChat}
         >
@@ -347,7 +349,7 @@ function App() {
             ariaLabel="Settings"
           >
             <Suspense fallback={null}>
-              <SettingsPage onClose={closeSettings} />
+              <SettingsPage section={settingsSection} onClose={closeSettings} />
             </Suspense>
           </DialogSurface>,
           document.body,

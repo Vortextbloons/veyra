@@ -27,9 +27,9 @@ const POPOVER_WIDTH = 300;
  * Sits next to the composer so the mode in force is visible while typing. The
  * choice is stored per chat; the Settings page owns the default for new chats.
  *
- * Tool on/off switches live in Chat settings and Settings → Permissions, not
- * here: this popover stays a single decision about how protected calls are
- * cleared.
+ * Tool on/off switches live in the composer's “This chat” menu and in Settings
+ * → Tools & access, not here: this popover stays a single decision about how
+ * protected calls are cleared.
  */
 export function PermissionModeControl({ sessionId, disabled = false }: { sessionId: string | null; disabled?: boolean }) {
   const [open, setOpen] = useState(false);

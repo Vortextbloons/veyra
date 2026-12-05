@@ -18,6 +18,9 @@ export function useChatContextPanel({ activeAgentSession }: { activeAgentSession
     return {
       inputTokens: activeAgentSession.contextUsage?.input,
       outputTokens: activeAgentSession.contextUsage?.output,
+      cacheReadTokens: activeAgentSession.contextUsage?.cacheRead,
+      cacheWriteTokens: activeAgentSession.contextUsage?.cacheWrite,
+      firstTokenMs: activeAgentSession.contextUsage?.firstTokenMs,
       estimatedTokens, contextLimit: resolvedContextLength,
       percentUsed: resolvedContextLength > 0 ? Math.round(estimatedTokens / resolvedContextLength * 100) : 0,
       includedMessages: activeAgentSession.events.length, droppedMessages: 0,

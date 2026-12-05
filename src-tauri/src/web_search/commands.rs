@@ -1,17 +1,27 @@
 use parking_lot::Mutex;
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use tokio::time::sleep;
+
+use crate::connectivity::commands::ensure_network_access;
+use crate::web_search::fetch_utils::byte_index_at_char_limit;
 
 const MAX_SEARCH_RESULTS: usize = 10;
 const DIRECT_SEARCH_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const ARXIV_MIN_INTERVAL: Duration = Duration::from_secs(3);
 const WIKIPEDIA_MIN_INTERVAL: Duration = Duration::from_millis(900);
 const DIRECT_SEARCH_MAX_RETRIES: u32 = 4;
+/// A server-supplied Retry-After must not pin a Tauri task for minutes/hours.
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(1);
+/// Wall-clock budget for a whole direct-source search, including retries.
+const DIRECT_SEARCH_TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Keep a small slice of the budget for the next request instead of sleeping it away.
+const MIN_REQUEST_BUDGET: Duration = Duration::from_millis(100);
+const WIKIPEDIA_SNIPPET_CHARS: usize = 240;
 const VEYRA_USER_AGENT: &str =
     "Veyra/0.2 (+https://github.com/Vortextbloons/veyra; desktop research assistant)";
 
@@ -57,10 +67,11 @@ async fn throttle_direct_source(provider: &str, min_interval: Duration) {
 
 fn normalize_direct_query(query: &str) -> String {
     let trimmed = query.trim();
-    if trimmed.len() <= 240 {
+    let end = byte_index_at_char_limit(trimmed, 240);
+    if end == trimmed.len() {
         return trimmed.to_string();
     }
-    trimmed[..240].trim().to_string()
+    trimmed[..end].trim().to_string()
 }
 
 fn cache_key(query: &str, limit: usize) -> (String, usize) {
@@ -88,18 +99,35 @@ fn write_cache<T: Clone>(map: &SearchCache<T>, key: CacheKey, value: T) {
 }
 
 fn retry_delay(attempt: u32, retry_after: Option<Duration>) -> Duration {
-    retry_after.unwrap_or_else(|| Duration::from_secs(2u64.pow(attempt.min(4))))
+    retry_after
+        .unwrap_or_else(|| Duration::from_millis(250u64 << attempt.min(3)))
+        .min(MAX_RETRY_DELAY)
+}
+
+/// Clamp a backoff so it cannot consume the budget reserved for the next try.
+fn bounded_delay(delay: Duration, deadline: Instant) -> Duration {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining < MIN_REQUEST_BUDGET {
+        Duration::ZERO
+    } else {
+        delay.min(remaining - MIN_REQUEST_BUDGET)
+    }
 }
 
 async fn get_with_retry(
     client: &reqwest::Client,
     url: &str,
     label: &str,
+    deadline: Instant,
 ) -> Result<reqwest::Response, String> {
     let mut attempt = 0u32;
     loop {
-        match client.get(url).send().await {
-            Ok(response) => {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining < MIN_REQUEST_BUDGET {
+            return Err(format!("{label} request timed out"));
+        }
+        match tokio::time::timeout(remaining, client.get(url).send()).await {
+            Ok(Ok(response)) => {
                 let status = response.status();
                 if status.is_success() {
                     return Ok(response);
@@ -115,16 +143,21 @@ async fn get_with_retry(
                     .and_then(|v| v.to_str().ok())
                     .and_then(|s| s.parse::<u64>().ok())
                     .map(Duration::from_secs);
-                sleep(retry_delay(attempt, retry_after)).await;
                 attempt += 1;
+                sleep(bounded_delay(
+                    retry_delay(attempt - 1, retry_after),
+                    deadline,
+                ))
+                .await;
             }
-            Err(err) => {
+            Ok(Err(err)) => {
                 if attempt >= DIRECT_SEARCH_MAX_RETRIES {
                     return Err(format!("{label} request failed: {err}"));
                 }
-                sleep(retry_delay(attempt, None)).await;
                 attempt += 1;
+                sleep(bounded_delay(retry_delay(attempt - 1, None), deadline)).await;
             }
+            Err(_) => return Err(format!("{label} request timed out")),
         }
     }
 }
@@ -259,9 +292,10 @@ fn parse_arxiv_xml_entry(entry_xml: &str) -> Option<ArxivResult> {
     let summary = summary.replace('\n', " ").trim().to_string();
     let authors_str = authors.join(", ");
 
-    // Build abstract snippet (first 300 chars of summary)
-    let snippet = if summary.len() > 300 {
-        format!("{}…", &summary[..300])
+    // Build abstract snippet (first 300 characters, never mid-codepoint).
+    let cut = byte_index_at_char_limit(&summary, 300);
+    let snippet = if cut < summary.len() {
+        format!("{}…", &summary[..cut])
     } else {
         summary.clone()
     };
@@ -280,6 +314,7 @@ fn parse_arxiv_xml_entry(entry_xml: &str) -> Option<ArxivResult> {
 
 #[tauri::command]
 pub async fn search_arxiv(query: String, limit: usize) -> Result<ArxivSearchResponse, String> {
+    ensure_network_access()?;
     let normalized_query = normalize_direct_query(&query);
     let effective_limit = limit.clamp(1, MAX_SEARCH_RESULTS);
     let key = cache_key(&normalized_query, effective_limit);
@@ -288,6 +323,7 @@ pub async fn search_arxiv(query: String, limit: usize) -> Result<ArxivSearchResp
         return Ok(cached);
     }
 
+    let deadline = Instant::now() + DIRECT_SEARCH_TOTAL_TIMEOUT;
     throttle_direct_source("arxiv", ARXIV_MIN_INTERVAL).await;
 
     let api_url = format!(
@@ -297,14 +333,16 @@ pub async fn search_arxiv(query: String, limit: usize) -> Result<ArxivSearchResp
     );
 
     let client = ARXIV_CLIENT.as_ref().map_err(Clone::clone)?;
-    let response = get_with_retry(client, &api_url, "ArXiv API").await?;
+    let response = get_with_retry(client, &api_url, "ArXiv API", deadline).await?;
 
-    let xml_body = response
-        .text()
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let xml_body = tokio::time::timeout(remaining, response.text())
         .await
+        .map_err(|_| "ArXiv API request timed out".to_string())?
         .map_err(|e| format!("ArXiv API body read failed: {e}"))?;
 
-    // Parse entries from the Atom feed — collect slices then parse in parallel.
+    // These are at most ten tiny Atom entries; a sequential pass avoids paying
+    // for a thread pool on every search.
     let mut entry_slices: Vec<String> = Vec::new();
     let mut remaining = xml_body.as_str();
 
@@ -321,7 +359,7 @@ pub async fn search_arxiv(query: String, limit: usize) -> Result<ArxivSearchResp
     }
 
     let results: Vec<ArxivResult> = entry_slices
-        .par_iter()
+        .iter()
         .filter_map(|entry| parse_arxiv_xml_entry(entry))
         .collect();
 
@@ -353,11 +391,75 @@ pub struct WikipediaSearchResponse {
     pub result_count: usize,
 }
 
+/// MediaWiki can produce the ranked search results and their intro extracts in
+/// a single request via `generator=search`. `index` preserves search ranking.
+fn parse_wikipedia_pages(
+    body: &serde_json::Value,
+    limit: usize,
+) -> Result<Vec<WikipediaResult>, String> {
+    let pages = body
+        .get("query")
+        .and_then(|query| query.get("pages"))
+        .and_then(|pages| pages.as_object())
+        .ok_or_else(|| "Wikipedia search API returned unexpected format".to_string())?;
+
+    let mut ranked: Vec<(u64, &serde_json::Value)> = pages
+        .values()
+        .filter_map(|page| {
+            page.get("pageid")?.as_u64()?;
+            let rank = page
+                .get("index")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(u64::MAX);
+            Some((rank, page))
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+
+    let mut results = Vec::new();
+    for (_, page) in ranked.into_iter().take(limit) {
+        let Some(title) = page.get("title").and_then(|title| title.as_str()) else {
+            continue;
+        };
+        if title.is_empty() {
+            continue;
+        }
+        let extract = page
+            .get("extract")
+            .and_then(|extract| extract.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        // The old two-step flow used the highlighted HTML search snippet.
+        // This combined query returns a plain-text intro, so derive a short
+        // preview from it instead (no markup to strip).
+        let cut = byte_index_at_char_limit(&extract, WIKIPEDIA_SNIPPET_CHARS);
+        let snippet = if cut < extract.len() {
+            format!("{}…", &extract[..cut])
+        } else {
+            extract.clone()
+        };
+        let url = format!(
+            "https://en.wikipedia.org/wiki/{}",
+            urlencoding::encode(&title.replace(' ', "_"))
+        );
+        results.push(WikipediaResult {
+            id: format!("{:x}", simple_hash(&url)),
+            title: title.to_string(),
+            url,
+            snippet,
+            extract,
+        });
+    }
+    Ok(results)
+}
+
 #[tauri::command]
 pub async fn search_wikipedia(
     query: String,
     limit: usize,
 ) -> Result<WikipediaSearchResponse, String> {
+    ensure_network_access()?;
     let normalized_query = normalize_direct_query(&query);
     let effective_limit = limit.clamp(1, MAX_SEARCH_RESULTS);
     let key = cache_key(&normalized_query, effective_limit);
@@ -366,116 +468,25 @@ pub async fn search_wikipedia(
         return Ok(cached);
     }
 
+    let deadline = Instant::now() + DIRECT_SEARCH_TOTAL_TIMEOUT;
     throttle_direct_source("wikipedia", WIKIPEDIA_MIN_INTERVAL).await;
 
-    // Step 1: Search for matching articles
-    let search_url = format!(
-        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit={}&format=json&origin=*",
+    let api_url = format!(
+        "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={}&gsrlimit={}&prop=extracts&exintro=true&explaintext=true&format=json&origin=*",
         urlencoding::encode(&normalized_query),
         effective_limit
     );
 
     let client = WIKIPEDIA_CLIENT.as_ref().map_err(Clone::clone)?;
-    let search_response = get_with_retry(client, &search_url, "Wikipedia search API").await?;
+    let response = get_with_retry(client, &api_url, "Wikipedia API", deadline).await?;
 
-    let search_body: serde_json::Value = search_response
-        .json()
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let body: serde_json::Value = tokio::time::timeout(remaining, response.json())
         .await
-        .map_err(|e| format!("Wikipedia search API JSON parse failed: {e}"))?;
+        .map_err(|_| "Wikipedia API request timed out".to_string())?
+        .map_err(|e| format!("Wikipedia API JSON parse failed: {e}"))?;
 
-    let search_results = search_body
-        .get("query")
-        .and_then(|q| q.get("search"))
-        .and_then(|s| s.as_array())
-        .ok_or_else(|| "Wikipedia search API returned unexpected format".to_string())?;
-
-    let mut page_ids: Vec<(String, String, String)> = Vec::new(); // (pageid, title, snippet)
-    for item in search_results.iter().take(effective_limit) {
-        let pageid = item
-            .get("pageid")
-            .and_then(|p| p.as_u64())
-            .map(|p| p.to_string())
-            .unwrap_or_default();
-        let title = item
-            .get("title")
-            .and_then(|t| t.as_str())
-            .unwrap_or("")
-            .to_string();
-        let snippet = item
-            .get("snippet")
-            .and_then(|s| s.as_str())
-            .unwrap_or("")
-            .to_string();
-        if !pageid.is_empty() && !title.is_empty() {
-            page_ids.push((pageid, title, snippet));
-        }
-    }
-
-    if page_ids.is_empty() {
-        let empty = WikipediaSearchResponse {
-            query: normalized_query,
-            results: Vec::new(),
-            result_count: 0,
-        };
-        write_cache(&WIKIPEDIA_CACHE, key, empty.clone());
-        return Ok(empty);
-    }
-
-    // Step 2: Get article extracts (optional — fall back to search snippets on rate limit).
-    throttle_direct_source("wikipedia", WIKIPEDIA_MIN_INTERVAL).await;
-
-    let ids_str = page_ids
-        .iter()
-        .map(|(id, _, _)| id.as_str())
-        .collect::<Vec<_>>()
-        .join("|");
-    let extract_url = format!(
-        "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=true&explaintext=true&pageids={}&format=json&origin=*",
-        ids_str
-    );
-
-    let extract_body: serde_json::Value =
-        match get_with_retry(client, &extract_url, "Wikipedia extract API").await {
-            Ok(extract_response) => extract_response
-                .json()
-                .await
-                .unwrap_or_else(|_| serde_json::json!({})),
-            Err(err) => {
-                eprintln!("[web_search] Wikipedia extract skipped: {err}");
-                serde_json::json!({})
-            }
-        };
-
-    let pages = extract_body
-        .get("query")
-        .and_then(|q| q.get("pages"))
-        .and_then(|p| p.as_object());
-
-    let mut results: Vec<WikipediaResult> = Vec::new();
-    for (pageid, title, search_snippet) in &page_ids {
-        let extract = pages
-            .and_then(|p| p.get(pageid))
-            .and_then(|page| page.get("extract"))
-            .and_then(|e| e.as_str())
-            .unwrap_or("")
-            .to_string();
-
-        let clean_snippet = search_snippet.replace(['<', '>'], "").trim().to_string();
-
-        let url = format!(
-            "https://en.wikipedia.org/wiki/{}",
-            urlencoding::encode(&title.replace(' ', "_"))
-        );
-
-        results.push(WikipediaResult {
-            id: format!("{:x}", simple_hash(&url)),
-            title: title.clone(),
-            url,
-            snippet: clean_snippet,
-            extract,
-        });
-    }
-
+    let results = parse_wikipedia_pages(&body, effective_limit)?;
     let result_count = results.len();
     let payload = WikipediaSearchResponse {
         query: normalized_query,
@@ -484,4 +495,102 @@ pub async fn search_wikipedia(
     };
     write_cache(&WIKIPEDIA_CACHE, key, payload.clone());
     Ok(payload)
+}
+
+// ── Guarded fetch command ──────────────────────────────────────────────────
+
+/// Registered in place of `fetch_commands::fetch_and_extract_pages` so the
+/// Offline kill-switch also covers the direct page-fetch path.
+#[tauri::command(rename = "fetch_and_extract_pages")]
+#[allow(clippy::too_many_arguments)]
+pub async fn guarded_fetch_and_extract_pages(
+    app: tauri::AppHandle,
+    urls: Vec<String>,
+    concurrency: usize,
+    timeout_secs: u64,
+    max_chars_per_source: usize,
+    cache_dir: PathBuf,
+    bypass_cache: Option<bool>,
+    advanced_search_bundle_enabled: Option<bool>,
+    batch_grace_secs: Option<u64>,
+    max_attempts: Option<u32>,
+) -> Result<Vec<crate::web_search::fetch_types::FetchedPage>, String> {
+    ensure_network_access()?;
+    super::fetch_commands::fetch_and_extract_pages(
+        app,
+        urls,
+        concurrency,
+        timeout_secs,
+        max_chars_per_source,
+        cache_dir,
+        bypass_cache,
+        advanced_search_bundle_enabled,
+        batch_grace_secs,
+        max_attempts,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_delay_clamps_server_and_backoff_delays() {
+        assert_eq!(
+            retry_delay(0, Some(Duration::from_secs(3600))),
+            MAX_RETRY_DELAY
+        );
+        assert_eq!(
+            retry_delay(2, Some(Duration::from_secs(u64::MAX))),
+            MAX_RETRY_DELAY
+        );
+        assert!(retry_delay(0, None) < MAX_RETRY_DELAY);
+        assert_eq!(retry_delay(9, None), MAX_RETRY_DELAY);
+    }
+
+    #[test]
+    fn bounded_delay_never_eats_the_final_request_budget() {
+        let deadline = Instant::now() + Duration::from_millis(120);
+        let delay = bounded_delay(Duration::from_secs(3600), deadline);
+        assert!(delay <= Duration::from_millis(20));
+    }
+
+    #[test]
+    fn direct_query_truncates_on_a_unicode_char_boundary() {
+        let query = "é".repeat(300);
+        let normalized = normalize_direct_query(&query);
+        assert_eq!(normalized.chars().count(), 240);
+        assert!(normalized.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn arxiv_snippet_truncates_on_a_unicode_char_boundary() {
+        let summary = "é".repeat(320);
+        let xml = format!(
+            "<entry><id>https://arxiv.org/abs/1</id><title>Café</title><summary>{summary}</summary></entry>"
+        );
+        let result = parse_arxiv_xml_entry(&xml).expect("entry");
+        assert_eq!(result.snippet.chars().count(), 301);
+        assert!(result.snippet.ends_with('…'));
+    }
+
+    #[test]
+    fn wikipedia_pages_keep_search_rank_and_unicode_snippets() {
+        let body = serde_json::json!({
+            "query": {
+                "pages": {
+                    "2": { "pageid": 2, "index": 2, "title": "Second", "extract": "short" },
+                    "1": { "pageid": 1, "index": 1, "title": "Café", "extract": "é".repeat(250) }
+                }
+            }
+        });
+        let results = parse_wikipedia_pages(&body, 10).expect("pages");
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].title, "Café");
+        assert_eq!(results[0].snippet.chars().count(), 241);
+        assert!(results[0].snippet.ends_with('…'));
+        assert_eq!(results[1].title, "Second");
+        assert_eq!(results[1].snippet, "short");
+    }
 }

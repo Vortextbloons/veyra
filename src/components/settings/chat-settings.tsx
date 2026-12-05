@@ -16,9 +16,8 @@ export function ChatSettings() {
   const systemPromptReplacesDefault = useSettingsStore((s) => s.systemPromptReplacesDefault);
   const setSystemPromptReplacesDefault = useSettingsStore((s) => s.setSystemPromptReplacesDefault);
 
-  const backgroundJobsEnabled = useSettingsStore((s) => s.backgroundJobsEnabled);
-  const setBackgroundJobsEnabled = useSettingsStore((s) => s.setBackgroundJobsEnabled);
-
+  const defaultWebSearchEnabled = useSettingsStore((s) => s.defaultWebSearchEnabled);
+  const setDefaultWebSearchEnabled = useSettingsStore((s) => s.setDefaultWebSearchEnabled);
   const artifactsEnabled = useSettingsStore((s) => s.artifactsEnabled);
   const setArtifactsEnabled = useSettingsStore((s) => s.setArtifactsEnabled);
   const interactiveAnswersEnabled = useSettingsStore((s) => s.interactiveAnswersEnabled);
@@ -29,12 +28,12 @@ export function ChatSettings() {
   return (
     <div className="space-y-8">
       <SettingsHeader
-        title="Chat"
-        description="How Veyra prompts the model and what it does behind the scenes in a conversation."
+        title="Chat defaults"
+        description="The instructions and behavior a new conversation starts with. Each chat can change these for itself."
       />
 
       <SettingsPanel
-        title="System prompt"
+        title="Default instructions"
         description="Your own instructions for every new conversation. Per-model prompts in Models override this text."
       >
         <SettingsCard>
@@ -60,20 +59,6 @@ export function ChatSettings() {
                 : "Appended after Veyra's defaults. Leave empty to use Veyra's defaults only."}
             </p>
           </div>
-          <div className="border-t border-[var(--color-border)]">
-            <SettingsRows>
-              <SettingRow
-                label="Use as the only system prompt"
-                description="Replaces the default prompt completely instead of adding to it."
-              >
-                <Toggle
-                  ariaLabel="Use as the only system prompt"
-                  on={systemPromptReplacesDefault}
-                  onChange={setSystemPromptReplacesDefault}
-                />
-              </SettingRow>
-            </SettingsRows>
-          </div>
         </SettingsCard>
         {systemPromptReplacesDefault && promptIsEmpty && (
           <div className="mt-3">
@@ -86,27 +71,37 @@ export function ChatSettings() {
       </SettingsPanel>
 
       <SettingsPanel
-        title="Response behavior"
-        description="Both controls only affect new replies; existing messages are unchanged."
+        title="New chats"
+        description="These are defaults. Turn any of them on or off for one chat from the composer."
       >
         <SettingsCard>
           <SettingsRows>
             <SettingRow
-              label="Artifacts"
-              description="Let the model deliver self-contained HTML pages, documents, and code as downloadable artifacts."
+              label="Web search in new chats"
+              description="Start new chats with web search on. The model still decides when a search is needed, and connectivity can block it."
             >
               <Toggle
-                ariaLabel="Artifacts"
+                ariaLabel="Web search in new chats"
+                on={defaultWebSearchEnabled}
+                onChange={setDefaultWebSearchEnabled}
+              />
+            </SettingRow>
+            <SettingRow
+              label="Create files and previews"
+              description="Let the model display interactive HTML in chat and attach files you can download."
+            >
+              <Toggle
+                ariaLabel="Create files and previews"
                 on={artifactsEnabled}
                 onChange={setArtifactsEnabled}
               />
             </SettingRow>
             <SettingRow
-              label="Interactive answers"
+              label="Ask with choices"
               description="Let the model ask multiple-choice questions inside chat when a decision would change the outcome."
             >
               <Toggle
-                ariaLabel="Interactive answers"
+                ariaLabel="Ask with choices"
                 on={interactiveAnswersEnabled}
                 onChange={setInteractiveAnswersEnabled}
               />
@@ -116,19 +111,19 @@ export function ChatSettings() {
       </SettingsPanel>
 
       <SettingsPanel
-        title="Background work"
-        description="Short helper requests Veyra runs on its own after a reply finishes."
+        title="Advanced options"
+        description="Only change this if you want to replace Veyra's own instructions completely."
       >
         <SettingsCard>
           <SettingsRows>
             <SettingRow
-              label="Background jobs"
-              description="Lets Veyra extract durable memory after a conversation turn. Turning this off keeps all memory writes manual."
+              label="Use instructions as the only system prompt"
+              description="Replaces the default prompt completely instead of adding to it. Tool guidance from Veyra's defaults is dropped too."
             >
               <Toggle
-                ariaLabel="Background jobs"
-                on={backgroundJobsEnabled}
-                onChange={setBackgroundJobsEnabled}
+                ariaLabel="Use as the only system prompt"
+                on={systemPromptReplacesDefault}
+                onChange={setSystemPromptReplacesDefault}
               />
             </SettingRow>
           </SettingsRows>

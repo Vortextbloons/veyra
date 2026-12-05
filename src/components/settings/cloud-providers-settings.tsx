@@ -18,6 +18,10 @@ import {
 
 export function CloudProvidersSettings() {
   const configs = useProviderStore((state) => state.cloudProviders);
+  const providers = useProviderStore((state) => state.providers);
+  const selectedProvider = useProviderStore((state) => state.selectedProvider);
+  const connectionPhase = useProviderStore((state) => state.connectionPhase);
+  const connectionError = useProviderStore((state) => state.connectionError);
   const upsert = useProviderStore((state) => state.upsertCloudProvider);
   const remove = useProviderStore((state) => state.removeCloudProvider);
   const reconnect = useProviderStore((state) => state.reconnectProvider);
@@ -92,10 +96,10 @@ export function CloudProvidersSettings() {
           <SettingsCallout tone="danger">{error}</SettingsCallout>
         </div>
       )}
-      <div className="grid gap-2 md:grid-cols-2 2xl:grid-cols-3">
+      <div className="grid auto-rows-fr gap-3 md:grid-cols-2 xl:grid-cols-3">
         {configs.map((config) =>
           editing === config.id ? (
-            <div key={config.id} className="md:col-span-2 2xl:col-span-3">
+            <div key={config.id} className="md:col-span-2 xl:col-span-3">
               <SettingsCard>
                 <ProviderEditor
                   config={config}
@@ -111,61 +115,113 @@ export function CloudProvidersSettings() {
                 />
               </SettingsCard>
             </div>
-          ) : (
-            <div
-              key={config.id}
-              className="flex items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3"
-            >
+          ) : (() => {
+            const provider = providers.find((item) => item.id === config.id);
+            const connected = provider?.status === "connected";
+            const connecting = selectedProvider === config.id && connectionPhase === "connecting";
+            const status = connected ? "connected" : connecting ? "connecting" : "disconnected";
+            return (
               <div
-                className={`grid size-9 shrink-0 place-items-center rounded-lg ${
-                  config.hasCredential
-                    ? "bg-emerald-500/12 text-emerald-300"
-                    : "bg-white/[0.05] text-[var(--color-text-dim)]"
-                }`}
+                key={config.id}
+                className="flex h-full min-w-0 flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4"
               >
-                {config.hasCredential ? (
-                  <Check className="size-4" />
-                ) : (
-                  <KeyRound className="size-4" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <p className="truncate text-[13px] font-medium text-white">{config.name}</p>
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`grid size-9 shrink-0 place-items-center rounded-lg ${
+                      connected
+                        ? "bg-emerald-500/12 text-emerald-300"
+                        : "bg-white/[0.05] text-[var(--color-text-dim)]"
+                    }`}
+                  >
+                    {connected ? <Check className="size-4" /> : <KeyRound className="size-4" />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium leading-5 text-white" title={config.name}>
+                      {config.name}
+                    </p>
+                    <p
+                      className="mt-0.5 truncate font-mono text-[11.5px] leading-5 text-[var(--color-text-dim)]"
+                      title={config.baseUrl}
+                    >
+                      {config.baseUrl}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex min-h-6 flex-wrap items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] ${
+                      connected
+                        ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                        : connecting
+                          ? "border-amber-500/25 bg-amber-500/10 text-amber-200"
+                          : "border-[var(--color-border)] text-[var(--color-text-dim)]"
+                    }`}
+                  >
+                    <span
+                      className={`size-1.5 rounded-full ${
+                        connected
+                          ? "bg-emerald-400"
+                          : connecting
+                            ? "animate-pulse bg-amber-400"
+                            : "bg-white/25"
+                      }`}
+                    />
+                    {status}
+                  </span>
+                  {selectedProvider === config.id && (
+                    <span className="rounded-full border border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10.5px] text-white">
+                      in use
+                    </span>
+                  )}
                   {!config.hasCredential && (
-                    <span className="shrink-0 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10.5px] text-[var(--color-text-dim)]">
+                    <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[10.5px] text-[var(--color-text-dim)]">
                       no key
                     </span>
                   )}
                 </div>
-                <p className="truncate font-mono text-[11.5px] text-[var(--color-text-dim)]">
-                  {config.baseUrl}
-                </p>
+
+                {selectedProvider === config.id && connectionError && (
+                  <p className="mt-2 text-[11.5px] leading-relaxed text-red-200">{connectionError}</p>
+                )}
+
+                <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-4">
+                  {config.hasCredential && (
+                    <button
+                      type="button"
+                      disabled={busy || connecting}
+                      onClick={() => void reconnect(config.id)}
+                      className={settingsButtonClass}
+                    >
+                      {connecting ? "Connecting…" : "Reconnect"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditing(config.id);
+                      setApiKey("");
+                      setError(null);
+                    }}
+                    className="shrink-0 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-[var(--color-focus)] transition-colors hover:bg-white/[0.06]"
+                  >
+                    Configure
+                  </button>
+                  {(config.hasCredential || config.preset === "custom") && (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${config.name}`}
+                      disabled={busy}
+                      onClick={() => void removeProvider(config)}
+                      className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--color-text-dim)] transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditing(config.id);
-                  setApiKey("");
-                  setError(null);
-                }}
-                className="shrink-0 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-[var(--color-focus)] transition-colors hover:bg-white/[0.06]"
-              >
-                Configure
-              </button>
-              {(config.hasCredential || config.preset === "custom") && (
-                <button
-                  type="button"
-                  aria-label={`Remove ${config.name}`}
-                  disabled={busy}
-                  onClick={() => void removeProvider(config)}
-                  className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--color-text-dim)] transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
-              )}
-            </div>
-          ),
+            );
+          })(),
         )}
       </div>
     </SettingsPanel>

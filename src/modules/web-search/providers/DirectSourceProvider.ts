@@ -17,6 +17,7 @@ export abstract class DirectSourceProvider implements SearchProvider {
   readonly name: string;
   private readonly enabled: boolean;
   private readonly maxResults: number;
+  private error: unknown = null;
 
   constructor(config: DirectSourceProviderConfig) {
     this.id = config.id;
@@ -27,11 +28,18 @@ export abstract class DirectSourceProvider implements SearchProvider {
 
   protected abstract fetchResults(query: string, limit: number): Promise<SearchResult[]>;
 
+  /** Last failure swallowed by this provider, for orchestrator diagnostics. */
+  get lastError(): unknown {
+    return this.error;
+  }
+
   async search(input: SearchInput): Promise<SearchResult[]> {
     if (!this.enabled) return [];
+    this.error = null;
     try {
       return await this.fetchResults(input.query, input.limit ?? this.maxResults);
     } catch (error) {
+      this.error = error;
       console.warn(`[${this.id}] search failed:`, error);
       return [];
     }

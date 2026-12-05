@@ -329,12 +329,23 @@ export function ContextMeterButton({
             </dl>
             <dl className="mb-3 space-y-1.5 border-t border-[var(--color-border)] pt-2 text-[11px]">
               <div className="mb-2 text-[10px] text-[var(--color-text-dim)]">Latest model call</div>
-              {[["Input (includes cache)", stats?.inputTokens], ["Output", stats?.outputTokens]].map(([label, count]) => (
+              {([
+                ["Input (includes cache)", stats?.inputTokens],
+                ["Cache read", stats?.cacheReadTokens],
+                ["Cache write", stats?.cacheWriteTokens],
+                ["Output", stats?.outputTokens],
+              ] as const).filter(([label, count]) => !label.startsWith("Cache") || count !== undefined).map(([label, count]) => (
                 <div key={String(label)} className="flex items-center justify-between gap-3">
                   <dt className="flex items-center gap-2 text-[var(--color-text-dim)]"><span className="size-1.5 rounded-sm" style={{ background: label === "Output" ? OUTPUT_COLOR : INPUT_COLOR }} />{label}</dt>
                   <dd className="tabular-nums text-[var(--color-text)]">{typeof count === "number" ? formatTokenCount(count) : "Pending"}</dd>
                 </div>
               ))}
+              {stats?.firstTokenMs !== undefined && (
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-[var(--color-text-dim)]">First token (turn)</dt>
+                  <dd className="tabular-nums text-[var(--color-text)]">{stats.firstTokenMs.toLocaleString()} ms</dd>
+                </div>
+              )}
             </dl>
             <ContextMeterDetails stats={stats} />
             {breakdown && (

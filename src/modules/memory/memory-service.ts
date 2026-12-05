@@ -203,6 +203,12 @@ useMemoryStore.subscribe((state, previous) => {
   const removedRecord = previous.records.some((record) => !state.records.some((next) => next.id === record.id));
   if ((previous.enabled && !state.enabled) || removedRecord) cancelPendingExtractions();
 });
+
+// Leaving "Use and save automatically" for "Use saved memories" must not let a
+// queued job write a fact under a mode that promises no automatic saving.
+useSettingsStore.subscribe?.((state, previous) => {
+  if (previous.backgroundJobsEnabled && !state.backgroundJobsEnabled) cancelPendingExtractions();
+});
 subscribeMemoryDeletion(cancelPendingExtractions);
 
 // A queue entry can be removed by the scheduler UI without ever running its

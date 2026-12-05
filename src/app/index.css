@@ -384,8 +384,10 @@ body {
   }
 }
 
+/* The native range remains the interaction and accessibility layer. Its thumb is
+   hidden so the visible thumb can be positioned by the component and eased. */
 .reasoning-slider::-webkit-slider-runnable-track {
-  height: 28px;
+  height: 32px;
   background: transparent;
   border-radius: 999px;
 }
@@ -393,46 +395,36 @@ body {
 .reasoning-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 18px;
-  height: 18px;
-  margin-top: 5px;
-  border-radius: 999px;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.3);
-  box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.45),
-    0 0 0 3px rgba(0, 0, 0, 0.12);
-  transition: box-shadow 120ms ease-out;
+  width: 24px;
+  height: 24px;
+  margin-top: 4px;
+  opacity: 0;
 }
 
 .reasoning-slider::-moz-range-track {
-  height: 28px;
+  height: 32px;
   background: transparent;
 }
 
 .reasoning-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.3);
-  box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.45),
-    0 0 0 3px rgba(0, 0, 0, 0.12);
-}
-
-.reasoning-slider:disabled::-webkit-slider-thumb {
-  background: rgba(255, 255, 255, 0.45);
+  width: 24px;
+  height: 24px;
+  border: 0;
+  opacity: 0;
 }
 
 .reasoning-slider:focus-visible {
   outline: none;
 }
 
-.reasoning-slider:focus-visible::-webkit-slider-thumb {
+.reasoning-slider:focus-visible + .reasoning-thumb .reasoning-thumb-dot {
   box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.45),
+    0 1px 4px rgba(0, 0, 0, 0.45),
     0 0 0 3px color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+.reasoning-slider:disabled + .reasoning-thumb .reasoning-thumb-dot {
+  opacity: 0.4;
 }
 
 .markdown-rendered .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }

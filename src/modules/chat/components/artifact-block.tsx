@@ -22,6 +22,7 @@ import {
   type Artifact,
 } from "@/modules/chat/artifact";
 import { useChatStore } from "@/stores/chat-store";
+import type { HtmlPreview } from "@/modules/chat/html-preview";
 
 const MarkdownRenderer = lazy(() =>
   import("@/components/markdown-renderer").then((module) => ({ default: module.MarkdownRenderer })),
@@ -239,7 +240,7 @@ function ArtifactPanel({
               {status && <p className="text-[11px] text-[var(--color-text-dim)]">{status}</p>}
             </div>
           ) : artifact.format === "html" ? (
-            source ? <Suspense fallback={<ArtifactLoading />}><HighlightedCode code={artifact.content} language="html" /></Suspense> : <HtmlArtifactPreview artifact={artifact} />
+            source ? <Suspense fallback={<ArtifactLoading />}><HighlightedCode code={artifact.content} language="html" /></Suspense> : <SandboxedHtmlFrame id={artifact.id} title={artifact.title} html={artifact.content} />
           ) : artifact.format === "document" ? (
             <div className={`overflow-y-auto rounded-md bg-[#171717] px-5 py-4 ${fullScreen ? "h-full" : "max-h-[520px]"}`}>
               <Suspense fallback={<ArtifactLoading />}><MarkdownRenderer className="artifact-document-preview leading-relaxed">{artifact.content}</MarkdownRenderer></Suspense>
@@ -260,40 +261,85 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
   return <button type="button" aria-label={label} title={label} onClick={onClick} className={`${actionClass} justify-center px-2`}>{children}</button>;
 }
 
-function HtmlArtifactPreview({ artifact }: { artifact: Artifact }) {
+const INLINE_PREVIEW_THEME = `<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    color-scheme: dark;
+    --veyra-surface: #0c0c0c;
+    --veyra-text: #eeeeee;
+    --veyra-muted: #aeaeae;
+    --veyra-border: #252525;
+    --veyra-accent: #b9a3f0;
+    background: var(--veyra-surface);
+    color: var(--veyra-text);
+    font-family: system-ui, sans-serif;
+  }
+  body { margin: 0; }
+</style>`;
+
+export function InlineHtmlPreview({ preview }: { preview: HtmlPreview }) {
+  return <SandboxedHtmlFrame key={preview.id} {...preview} />;
+}
+
+function SandboxedHtmlFrame({ id, title, html, height }: Omit<HtmlPreview, "height"> & { height?: number }) {
+  const container = useRef<HTMLDivElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [isDesktop] = useState(isTauri);
+  const inline = height !== undefined;
+  const preparedHtml = inline
+    ? insertHeadContent(withoutMetaRefresh(html), INLINE_PREVIEW_THEME)
+    : withoutMetaRefresh(html);
 
   useEffect(() => {
+    if (!isDesktop) return;
     let active = true;
-    if (!isTauri()) {
-      return () => { active = false; };
+    const register = () => {
+      void invoke("register_artifact_preview", { id, html: preparedHtml })
+        .then(() => {
+          if (active) setPreviewUrl(convertFileSrc(id, "artifact-preview"));
+        })
+        .catch((reason: unknown) => {
+          if (active) setError(reason instanceof Error ? reason.message : "The preview could not be loaded.");
+        });
+    };
+
+    // Register inline previews near the viewport so long transcripts do not
+    // fill the native preview cache before the frames request their documents.
+    const element = container.current;
+    if (inline && element && typeof IntersectionObserver !== "undefined") {
+      const observer = new IntersectionObserver(([entry]) => {
+        if (!active || !entry?.isIntersecting) return;
+        observer.disconnect();
+        register();
+      }, { rootMargin: "200px" });
+      observer.observe(element);
+      return () => {
+        active = false;
+        observer.disconnect();
+      };
     }
-    void invoke("register_artifact_preview", { id: artifact.id, html: withoutMetaRefresh(artifact.content) })
-      .then(() => {
-        if (active) setPreviewUrl(convertFileSrc(artifact.id, "artifact-preview"));
-      })
-      .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : "The preview could not be loaded.");
-      });
+
+    register();
     return () => { active = false; };
-  }, [artifact.content, artifact.id]);
+  }, [id, inline, isDesktop, preparedHtml]);
 
   if (error) return <div className="grid min-h-[260px] place-items-center rounded-md border border-white/10 bg-black/20 p-5 text-center text-[12px] text-[var(--color-text-dim)]">Preview unavailable: {error}</div>;
 
   return (
-    <div className="overflow-hidden rounded-md border border-white/10 bg-white">
-      {isTauri() && !previewUrl ? (
-        <div className="grid min-h-[260px] place-items-center text-[12px] text-[var(--color-text-dim)]">Preparing secure preview…</div>
+    <div ref={container} className={`overflow-hidden rounded-md border ${inline ? "border-[var(--color-border)] bg-[var(--color-surface)]" : "border-white/10 bg-white"}`}>
+      {isDesktop && !previewUrl ? (
+        <div role="status" style={inline ? { height } : undefined} className={`grid place-items-center text-[12px] text-[var(--color-muted)] ${inline ? "" : "min-h-[260px]"}`}>Preparing secure preview…</div>
       ) : (
         <iframe
-          title={artifact.title}
+          title={title}
           src={previewUrl ?? undefined}
-          srcDoc={!isTauri() ? withPreviewPolicy(artifact.content) : undefined}
+          srcDoc={!isDesktop ? withPreviewPolicy(preparedHtml) : undefined}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          loading="lazy"
-          className="block h-[min(62vh,520px)] min-h-[280px] w-full bg-white"
+          loading={inline && isDesktop ? "eager" : "lazy"}
+          style={inline ? { height } : undefined}
+          className={`block w-full ${inline ? "" : "h-[min(62vh,520px)] min-h-[280px] bg-white"}`}
         />
       )}
     </div>
@@ -305,11 +351,15 @@ function ArtifactLoading() {
 }
 
 function withPreviewPolicy(html: string): string {
-  const previewHtml = withoutMetaRefresh(html);
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'">`;
-  return /<head(?:\s[^>]*)?>/i.test(previewHtml)
-    ? previewHtml.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${policy}`)
-    : `<!doctype html><html><head>${policy}</head><body>${previewHtml}</body></html>`;
+  // Put the policy before any model-supplied markup, including malformed documents.
+  return `<!doctype html>${policy}${html.replace(/^\s*<!doctype html\s*>/i, "")}`;
+}
+
+function insertHeadContent(html: string, content: string): string {
+  return /<head(?:\s[^>]*)?>/i.test(html)
+    ? html.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${content}`)
+    : `<!doctype html>${content}${html.replace(/^\s*<!doctype html\s*>/i, "")}`;
 }
 
 function withoutMetaRefresh(html: string): string {

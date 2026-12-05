@@ -61,6 +61,7 @@ function partializeSettings(state: SettingsStore): SettingsStoreState {
   return {
     // Settings is an overlay, never a landing screen. Don't persist it open.
     activeNav: "chat",
+    settingsSection: "main",
     recentChatsCollapsed: state.recentChatsCollapsed,
     favoriteModels: state.favoriteModels,
     defaultTemperature: state.defaultTemperature,
@@ -137,8 +138,9 @@ export const useSettingsStore = create<SettingsStore>()(
         if (parsed.defaultReservedOutputTokens === 1024) migrated.defaultReservedOutputTokens = 8192;
         if (parsed.defaultContextLength === 8192) migrated.defaultContextLength = 0;
         // Neutralize any previously persisted nav (including "settings") so the
-        // app always lands on chat after a restart.
+        // app always lands on chat after a restart. Deep links are transient too.
         migrated.activeNav = "chat";
+        migrated.settingsSection = "main";
         if (
           parsed.webSearchEnabled !== undefined &&
           parsed.defaultWebSearchEnabled === undefined
@@ -150,6 +152,14 @@ export const useSettingsStore = create<SettingsStore>()(
         }
         if (parsed.reasoningLevelByModel === undefined) {
           migrated.reasoningLevelByModel = {};
+        }
+        // The search reader clamps these internally; keep the saved values in
+        // the same range so the sliders show what actually runs.
+        if (parsed.webSearchFetchCount !== undefined) {
+          migrated.webSearchFetchCount = Math.min(3, Math.max(1, parsed.webSearchFetchCount));
+        }
+        if (parsed.webSearchPerPageTimeoutSecs !== undefined) {
+          migrated.webSearchPerPageTimeoutSecs = Math.min(4, Math.max(2, parsed.webSearchPerPageTimeoutSecs));
         }
         // A persisted mode outside the supported set must never widen access.
         if (parsed.permissionMode !== undefined && !isPermissionMode(parsed.permissionMode)) {

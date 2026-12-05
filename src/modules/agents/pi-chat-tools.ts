@@ -6,6 +6,8 @@ import { useConnectivityStore } from "@/stores/connectivity-store";
 import { useExtensionsStore, findCapabilityGrant } from "@/modules/extensions/extensions-store";
 import { buildMcpProviderTools, invokeMcpTool, mcpCapabilityId, resolveMcpTool } from "@/modules/extensions/mcp-tool-adapter";
 import { normalizeArtifact } from "@/modules/chat/artifact";
+import { HTML_PREVIEW_TOOL_NAME, normalizeHtmlPreview } from "@/modules/chat/html-preview";
+import type { SearchIntent } from "@/modules/web-search/types";
 import type { AgentEvent } from "./agent-types";
 import { askPiQuestion } from "./pi-questions";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -14,6 +16,10 @@ import type { SkillInvocation, SkillRecord } from "@/modules/extensions/extensio
 import { buildSkillPromptBlock, isModelInvocable, modelInvocableSkills } from "@/modules/extensions/skill-runtime";
 import { usePermissionStore } from "@/modules/permissions/permission-store";
 import { PERMISSION_REQUEST_TITLE } from "./permission-request";
+
+const SEARCH_INTENTS = new Set<SearchIntent>([
+  "general", "news", "academic", "code", "documentation", "local", "discussion",
+]);
 
 /**
  * Answer a native-tool permission question from Pi.
@@ -184,7 +190,16 @@ export function createPiChatTools(options: {
       if (call.name === "web_search") {
         const query = String(call.arguments.query ?? "").trim();
         if (!query) throw new Error("A search query is required");
-        const bundle = await runSearch(query, { projectId, signal });
+        const rawIntent = call.arguments.intent;
+        const intent =
+          typeof rawIntent === "string" && SEARCH_INTENTS.has(rawIntent as SearchIntent)
+            ? (rawIntent as SearchIntent)
+            : undefined;
+        const bundle = await runSearch(query, {
+          projectId,
+          signal,
+          request: { query, ...(intent ? { intent } : {}) },
+        });
         return buildSearchContextBlock(bundle, { tokenLimit: resolveSearchContextTokenLimit({ projectId }) });
       }
       if (call.name === "ask_question") {
@@ -197,6 +212,14 @@ export function createPiChatTools(options: {
           answers.push(`${question.text}: ${answer ?? "Skipped"}`);
         }
         return answers.join("\n") || "No valid questions provided";
+      }
+      if (call.name === HTML_PREVIEW_TOOL_NAME) {
+        if (signal.aborted) return undefined;
+        if (!useSettingsStore.getState().artifactsEnabled) throw new Error("HTML previews are no longer enabled.");
+        const id = crypto.randomUUID();
+        const htmlPreview = normalizeHtmlPreview(call.arguments, id);
+        onOutput({ id, type: "output", title: "HTML preview", at: Date.now(), htmlPreview });
+        return "Preview displayed inline. Continue with any useful takeaway without repeating the preview source.";
       }
       if (call.name === "create_artifact" || call.name === "generate_interactive_answer") {
         const id = crypto.randomUUID();

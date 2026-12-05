@@ -4,7 +4,7 @@ import type { AgentChatTurnModel } from "@/modules/agents/agent-chat-turns";
 import { AgentActivityCard } from "@/modules/agents/components/agent-output-view";
 import { TypewriterMarkdown } from "@/modules/agents/components/typewriter-markdown";
 import { MessageBubble } from "@/modules/chat/components/message-bubble";
-import { ArtifactBlock } from "@/modules/chat/components/artifact-block";
+import { ArtifactBlock, InlineHtmlPreview } from "@/modules/chat/components/artifact-block";
 import { normalizeArtifact } from "@/modules/chat/artifact";
 import { useAgentStore } from "../agent-store";
 
@@ -46,6 +46,8 @@ export const AgentChatTurn = memo(function AgentChatTurn({
   if (turn.kind) {
     return <AgentActivityCard turn={turn} />;
   }
+
+  if (turn.htmlPreview) return <InlineHtmlPreview preview={turn.htmlPreview} />;
 
   if (!isError && !turn.artifact && !turn.interactiveAnswer) {
     return <MessageBubble message={{ id: turn.id, role: "assistant", content: turn.content, reasoning: turn.reasoning, modelId: turn.model, timestamp: 0 }} isStreaming={turn.pending === true || isStreaming} layout={{ messagesPx: "px-5", messageText: "text-[15px]", userMaxW: "max-w-[85%]", composerText: "text-[14px]", footerPx: "px-4" }} onCopy={() => void navigator.clipboard.writeText(turn.content)} />;

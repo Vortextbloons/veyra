@@ -1,7 +1,5 @@
 import { useCallback, useState } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
-import { Toggle } from "@/components/toggle";
-import { useSettingsStore } from "@/stores/settings-store";
 import {
   getUiScale,
   setUiScale,
@@ -22,10 +20,7 @@ import {
 
 const SCALE_STEP = 0.1;
 
-export function GeneralSettings() {
-  const recentChatsCollapsed = useSettingsStore((s) => s.recentChatsCollapsed);
-  const setRecentChatsCollapsed = useSettingsStore((s) => s.setRecentChatsCollapsed);
-
+export function AppSettings() {
   const [scale, setScale] = useState(() => getUiScale());
 
   const applyScale = useCallback(async (next: number) => {
@@ -38,8 +33,8 @@ export function GeneralSettings() {
   return (
     <div className="space-y-8">
       <SettingsHeader
-        title="General"
-        description="Appearance, layout, and application updates."
+        title="App"
+        description="Interface scale and application updates. The recent-chats sidebar remembers whether you left it open."
       />
 
       <SettingsPanel
@@ -83,16 +78,6 @@ export function GeneralSettings() {
                   <RotateCcw className="size-3.5" />
                 </button>
               </div>
-            </SettingRow>
-            <SettingRow
-              label="Recent chats sidebar"
-              description="Keep the conversation list open beside chat. You can still collapse it from the sidebar."
-            >
-              <Toggle
-                ariaLabel="Recent chats sidebar"
-                on={!recentChatsCollapsed}
-                onChange={(on) => setRecentChatsCollapsed(!on)}
-              />
             </SettingRow>
           </SettingsRows>
         </SettingsCard>

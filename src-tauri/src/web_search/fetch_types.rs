@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::LazyLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Clone)]
 pub struct FetchedPage {
@@ -29,6 +29,9 @@ pub static FETCH_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         // Do not auto-follow redirects: each target would need its own SSRF
         // validation, and reqwest's automatic policy cannot enforce that here.
         .redirect(reqwest::redirect::Policy::none())
+        // Backstop for callers that only set a per-request timeout; individual
+        // fetches still use the shared batch deadline where one is available.
+        .timeout(Duration::from_secs(35))
         .build()
         .expect("failed to build fetch client")
 });

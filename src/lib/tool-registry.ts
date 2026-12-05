@@ -1,4 +1,5 @@
 import type { ProviderToolDefinition } from "@/lib/providers/types";
+import { HTML_PREVIEW_TOOL_NAME } from "@/modules/chat/html-preview";
 
 export const WEB_SEARCH_TOOL_NAME = "web_search";
 // Deprecated document tool names. No longer registered; kept so stale
@@ -165,9 +166,27 @@ export function buildProviderTools(options: {
     tools.push({
       type: "function",
       function: {
+        name: HTML_PREVIEW_TOOL_NAME,
+        description:
+          "Display a visual or interactive element directly in your reply, such as a chart, diagram, calculator, filterable table, simulation, or mockup. Supply self-contained HTML with inline CSS, SVG, Canvas, and optional inline JavaScript. Use the built-in --veyra-surface, --veyra-text, --veyra-muted, --veyra-border, and --veyra-accent CSS colors where useful. All assets and data must be inline. Use real data or label examples as illustrative. Use create_artifact for a deliverable the user can save or reuse.",
+        parameters: {
+          type: "object",
+          properties: {
+            title: { type: "string", description: "Short accessible name for the preview." },
+            html: { type: "string", description: "A complete HTML document or fragment, up to 512 KiB." },
+            height: { type: "integer", minimum: 120, maximum: 720, description: "Optional height in pixels. Defaults to 360." },
+          },
+          required: ["title", "html"],
+          additionalProperties: false,
+        },
+      },
+    });
+    tools.push({
+      type: "function",
+      function: {
         name: CREATE_ARTIFACT_TOOL_NAME,
         description:
-          "Create one finished, self-contained deliverable attached to this reply. Use an artifact only when the user asks you to create a reusable deliverable, requests a visual output, or a visual materially clarifies the requested result. Keep ordinary explanations and advice in chat. Formats: html for visual pages, diagrams, infographics, roadmaps, print-friendly reports, or mockups; document for editable Markdown deliverables; code for a downloadable source/configuration file. HTML must use inline CSS/SVG and optional inline JavaScript only, with no remote dependencies or fabricated data. Code is a downloadable file and is never run by this tool. Return one artifact at most per assistant reply.",
+          "Create one finished, self-contained deliverable attached to this reply for the user to save or reuse. Use preview_html when a visual or interactive element belongs directly in the reply. Formats: html for standalone pages, diagrams, reports, or mockups; document for editable Markdown; code for a downloadable source or configuration file. HTML may use inline CSS, SVG, and JavaScript. Use self-contained assets and grounded data. Code files are available for download. Return one artifact at most per assistant reply.",
         parameters: {
           type: "object",
           properties: {

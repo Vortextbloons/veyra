@@ -127,21 +127,16 @@ describe("memory settings screen", () => {
     expect(markup).toContain("Add a fact above");
   });
 
-  it("reflects the persisted switch state", () => {
+  it("shows the persisted memory state", () => {
     const off = renderToStaticMarkup(<MemorySettings />);
-    expect(off).toContain('aria-checked="false"');
+    expect(off).toContain("Memory off");
+    expect(off).not.toContain('role="switch"');
 
     memory.state.enabled = true;
     memory.state.records = [record({ id: "p1" })];
     const on = renderToStaticMarkup(<MemorySettings />);
-    expect(on).toContain('aria-checked="true"');
+    expect(on).toContain("Memory on");
     expect(on).toContain("Prefers terse commit messages.");
-  });
-
-  it("disables the switch while the store is loading", () => {
-    memory.state.loading = true;
-    const markup = renderToStaticMarkup(<MemorySettings />);
-    expect(markup).toMatch(/role="switch"[^>]*disabled/);
   });
 
   it("groups personal facts and project facts with provenance and timestamps", () => {

@@ -35,6 +35,7 @@ function sessionToConversation(
             attachments: turn.attachments,
             skillInvocations: turn.skillInvocations,
             artifact: turn.artifact,
+            htmlPreview: turn.htmlPreview,
             interactiveAnswer: turn.interactiveAnswer,
           }));
   return {

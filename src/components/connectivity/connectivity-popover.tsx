@@ -16,7 +16,7 @@ export function ConnectivityPopover() {
   const ref = useRef<HTMLDivElement>(null);
   const preference = useSettingsStore((s) => s.connectivityPreference);
   const setConnectivityPreference = useSettingsStore((s) => s.setConnectivityPreference);
-  const setActiveNav = useSettingsStore((s) => s.setActiveNav);
+  const openSettingsView = useSettingsStore((s) => s.openSettings);
   const { effectiveConnectivity, label, description, probing } = useConnectivity();
 
   useClickOutside(ref, open, () => setOpen(false));
@@ -29,9 +29,9 @@ export function ConnectivityPopover() {
   );
 
   const openSettings = useCallback(() => {
-    setActiveNav("settings");
+    openSettingsView();
     setOpen(false);
-  }, [setActiveNav]);
+  }, [openSettingsView]);
 
   const statusColor =
     effectiveConnectivity === "online"

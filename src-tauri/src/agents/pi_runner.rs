@@ -189,6 +189,8 @@ pub(crate) fn run_pi_agent_blocking(
         "--mode".to_string(),
         "rpc".to_string(),
         "--no-session".to_string(),
+        "--session-id".to_string(),
+        pi_cache_session_id(session_id),
         "--thinking".to_string(),
         thinking_level.to_string(),
     ];
@@ -404,6 +406,15 @@ pub(crate) fn run_pi_agent_blocking(
         stdout,
         stderr,
     })
+}
+
+fn pi_cache_session_id(session_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    // An opaque, stable key also accepts IDs from older conversation snapshots.
+    let digest = Sha256::digest(session_id.as_bytes());
+    let hex: String = digest[..20].iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("veyra-{hex}")
 }
 
 #[cfg(windows)]

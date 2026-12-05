@@ -15,6 +15,8 @@ describe("context token usage", () => {
 });
 
 it("separates actual output from input including cached tokens", () => {
-  expect(splitContextUsage({ input: 200, cacheRead: 1000, cacheWrite: 50, output: 100 })).toEqual({ input: 1250, output: 100 });
+  expect(splitContextUsage({ input: 200, cacheRead: 1000, cacheWrite: 50, output: 100 })).toEqual({
+    input: 1250, output: 100, cacheRead: 1000, cacheWrite: 50,
+  });
   expect(splitContextUsage({ input: NaN, output: -1 })).toEqual({ input: 0, output: 0 });
 });

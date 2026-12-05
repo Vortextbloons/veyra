@@ -33,7 +33,6 @@ export function ChatExtensionsSettings() {
   const projectId = useProjectStore((state) => state.activeProjectId) ?? undefined;
   const library = useSkillsStore((state) => state.skills);
   const skillsEnabled = useSkillsStore((state) => state.skillsEnabled);
-  const modelInvocationDefault = useSkillsStore((state) => state.modelInvocationDefault);
   const chatSkillIds = useSkillsStore((state) => state.chatSkillIds[chatId]) ?? [];
   const addChatSkill = useSkillsStore((state) => state.addChatSkill);
   const removeChatSkill = useSkillsStore((state) => state.removeChatSkill);
@@ -52,9 +51,8 @@ export function ChatExtensionsSettings() {
 
   return (
     <div className="border-t border-white/[0.06] pb-1">
-      <SectionLabel>Skills used for this chat</SectionLabel>
       {!skillsEnabled ? (
-        <p className="px-2 py-2 text-[10.5px] text-[var(--color-text-dim)]">Skills are turned off in Settings → Skills.</p>
+        <p className="px-2 py-2 text-[10.5px] text-[var(--color-text-dim)]">Skills are turned off in the Manage skills view.</p>
       ) : (
         <>
           {pinned.length > 0 ? (
@@ -77,16 +75,7 @@ export function ChatExtensionsSettings() {
                 </div>
               ))}
             </div>
-          ) : (
-            <p className="px-2 py-2 text-[10.5px] text-[var(--color-text-dim)]">
-              No Skills run in every message here. Type <span className="font-mono text-white/70">/</span> in the composer to use one for a single message.
-            </p>
-          )}
-          <p className="px-2 pb-1 pt-1.5 text-[10px] leading-relaxed text-[var(--color-text-dim)]/80">
-            {modelInvocationDefault
-              ? "The model may also load Skills on its own. Choose Manual only in Settings → Skills to keep a specific one for yourself."
-              : "Only you can apply Skills. Turn on “Let the model choose Skills” in Settings → Skills to let it load them on its own."}
-          </p>
+          ) : null}
 
           {availableSkills.length > 0 && (
             <div className="mt-1">

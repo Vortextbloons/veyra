@@ -773,6 +773,7 @@ pub fn run() {
             agents::commands::respond_pi_ui,
             agents::commands::steer_pi_agent,
             connectivity::commands::probe_internet_connectivity,
+            connectivity::commands::set_connectivity_state,
             web_search::engine::web_search,
             web_search::engine::get_search_engine_status,
             web_search::engine::restart_search_engine,
@@ -780,7 +781,7 @@ pub fn run() {
             web_search::engine::get_search_engine_logs,
             web_search::commands::search_arxiv,
             web_search::commands::search_wikipedia,
-            web_search::fetch_commands::fetch_and_extract_pages,
+            web_search::commands::guarded_fetch_and_extract_pages,
             web_search::fetch_commands::clear_web_fetch_cache,
             web_search::fetch_commands::get_web_fetch_cache_stats,
             shared::lm_studio_setup::start_lm_studio_server,
@@ -834,9 +835,8 @@ pub fn run() {
 
             let search_engine_state =
                 web_search::engine::SearchEngineState::new(app.handle().clone());
-            // Pre-warm the local search engine in the background so the first
-            // search does not pay process startup and model-seeding latency.
-            search_engine_state.spawn_prewarm();
+            // No startup prewarm: the engine is started on the first real search
+            // or when connectivity becomes online, never during an offline boot.
             app.manage(search_engine_state);
 
             agents::reasoning::start_reasoning_watcher(app.handle().clone());

@@ -1,10 +1,6 @@
 import { FileText, RefreshCw, Search } from "lucide-react";
 import type { SearchEngineStatus } from "@/modules/web-search/tauri-commands";
-import {
-  SettingsCard,
-  SettingsPanel,
-  settingsButtonClass,
-} from "../settings-ui";
+import { SettingsCard, settingsButtonClass } from "../settings-ui";
 
 interface SearchEngineSectionProps {
   engineStatus: SearchEngineStatus | null;
@@ -42,7 +38,7 @@ function statusTone(status: SearchEngineStatus | null): string {
   }
 }
 
-export function SearchEngineSection({
+export function SearchEngineCard({
   engineStatus,
   engineAction,
   engineError,
@@ -61,10 +57,6 @@ export function SearchEngineSection({
           : "The engine starts automatically with Veyra."));
 
   return (
-    <SettingsPanel
-      title="Search engine"
-      description="Bundled with the app: no Docker, Python, or separate install. It starts and stops with Veyra."
-    >
       <SettingsCard>
         <div className="flex flex-wrap items-start gap-4 px-5 py-4">
           <div
@@ -142,6 +134,5 @@ export function SearchEngineSection({
           </p>
         )}
       </SettingsCard>
-    </SettingsPanel>
   );
 }

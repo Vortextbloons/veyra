@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { resolveEffectiveConnectivity } from "@/lib/connectivity/connectivity-service";
 import type {
+  ConnectivityPreference,
   EffectiveConnectivity,
   SystemOnlineStatus,
 } from "@/lib/connectivity/connectivity-types";
@@ -45,6 +46,20 @@ function readPreference() {
   return useSettingsStore.getState().connectivityPreference;
 }
 
+/// Mirror the resolved state into Rust so native search/fetch commands enforce
+/// the same Offline kill-switch as the UI. Fire-and-forget: a failed sync must
+/// not break local-only features, and Rust fails closed until it is confirmed.
+function syncBackendConnectivity(
+  preference: ConnectivityPreference,
+  effective: EffectiveConnectivity,
+): void {
+  // Startup probes begin before persisted settings hydrate. Sending the
+  // default "auto" state then could briefly unlock network commands (and
+  // prewarm the engine) for a user whose saved preference is Offline.
+  if (!useSettingsStore.persist.hasHydrated()) return;
+  void invoke("set_connectivity_state", { preference, effective }).catch(() => undefined);
+}
+
 function computeEffective(systemOnline: SystemOnlineStatus): EffectiveConnectivity {
   return resolveEffectiveConnectivity(readPreference(), systemOnline);
 }
@@ -66,6 +81,7 @@ export const useConnectivityStore = create<ConnectivityStore>((set, get) => ({
       effectiveConnectivity: next,
       previousEffectiveConnectivity: prev !== next ? prev : get().previousEffectiveConnectivity,
     });
+    syncBackendConnectivity(readPreference(), next);
     ensureLocalProviderWhenOffline();
   },
 
@@ -76,10 +92,13 @@ export const useConnectivityStore = create<ConnectivityStore>((set, get) => ({
       effectiveConnectivity: next,
       previousEffectiveConnectivity: prev !== next ? prev : get().previousEffectiveConnectivity,
     });
+    syncBackendConnectivity(readPreference(), next);
     ensureLocalProviderWhenOffline();
   },
 
   refreshProbe: async () => {
+    if (!useSettingsStore.persist.hasHydrated()) return;
+    if (readPreference() === "offline") return;
     if (get().probing) return;
     set({ probing: true });
 
@@ -112,6 +131,12 @@ export const useConnectivityStore = create<ConnectivityStore>((set, get) => ({
   startProbeListener: () => {
     if (get().probeListenerStarted) return () => undefined;
     set({ probeListenerStarted: true });
+    syncBackendConnectivity(readPreference(), get().effectiveConnectivity);
+    const unsubscribeHydration = useSettingsStore.persist.onFinishHydration(() => {
+      syncBackendConnectivity(readPreference(), get().effectiveConnectivity);
+      void get().refreshProbe();
+    });
+    let lastPreference = readPreference();
 
     const handleNavigatorOnline = () => {
       void get().refreshProbe();
@@ -146,7 +171,14 @@ export const useConnectivityStore = create<ConnectivityStore>((set, get) => ({
     }, PROBE_INTERVAL_MS);
 
     const unsubscribeSettings = useSettingsStore.subscribe(() => {
+      const preference = readPreference();
       get().recomputeEffective();
+      // Leaving Offline should re-check reachability instead of waiting for
+      // the next 45-second tick.
+      if (lastPreference === "offline" && preference !== "offline") {
+        void get().refreshProbe();
+      }
+      lastPreference = preference;
     });
 
     return () => {
@@ -155,6 +187,7 @@ export const useConnectivityStore = create<ConnectivityStore>((set, get) => ({
       window.clearInterval(intervalId);
       for (const id of startupRetryIds) window.clearTimeout(id);
       unsubscribeSettings();
+      unsubscribeHydration();
       set({ probeListenerStarted: false });
     };
   },

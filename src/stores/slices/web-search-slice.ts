@@ -1,5 +1,7 @@
 import type { StateCreator } from "zustand";
 
+export type WebSearchSpeedPreset = "normal" | "fast";
+
 export type WebSearchSliceState = {
   defaultWebSearchEnabled: boolean;
   webSearchMaxResults: number;
@@ -8,7 +10,7 @@ export type WebSearchSliceState = {
   webSearchFetchCount: number;
   webSearchPerPageTimeoutSecs: number;
   webSearchFetchMaxCharsPerSource: number;
-  webSearchSpeedPreset: "normal" | "fast";
+  webSearchSpeedPreset: WebSearchSpeedPreset;
   advancedSearchBundleEnabled: boolean;
   bundleArxivSearch: boolean;
   bundleWikipediaSearch: boolean;
@@ -22,7 +24,7 @@ export type WebSearchSliceActions = {
   setWebSearchFetchCount: (n: number) => void;
   setWebSearchPerPageTimeoutSecs: (secs: number) => void;
   setWebSearchFetchMaxCharsPerSource: (n: number) => void;
-  setWebSearchSpeedPreset: (preset: "normal" | "fast") => void;
+  setWebSearchSpeedPreset: (preset: WebSearchSpeedPreset) => void;
   setAdvancedSearchBundleEnabled: (enabled: boolean) => void;
   setBundleArxivSearch: (enabled: boolean) => void;
   setBundleWikipediaSearch: (enabled: boolean) => void;

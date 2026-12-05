@@ -1,53 +1,45 @@
 import { useState } from "react";
 import {
-  Brain,
+  ArrowLeft,
   Cpu,
   Globe2,
   MessageCircle,
-  Puzzle,
   Settings,
   Shield,
-  ShieldCheck,
-  Sparkles,
   Wrench,
   X,
   type LucideIcon,
 } from "lucide-react";
-import { GeneralSettings } from "./general-settings";
-import { PrivacyConnectivitySettings } from "./privacy-connectivity-settings";
+import { useSettingsStore } from "@/stores/settings-store";
+import type { SettingsSection } from "@/stores/slices/ui-layout-slice";
+import { AppSettings } from "./general-settings";
+import { PrivacyDataSettings } from "./privacy-connectivity-settings";
 import { ChatSettings } from "./chat-settings";
 import { ModelsSettings } from "./models-settings";
-import { ToolsSettings } from "./tools-settings";
-import { PermissionsSettings } from "./permissions-settings";
-import { ExtensionsSettings } from "./extensions-settings";
+import { ToolsAndAccessSettings } from "./tools-settings";
 import { SkillsLibrarySettings } from "./skills-library-settings";
-import { MemorySettings } from "@/modules/memory/components/memory-settings";
 
-type SettingsTab =
-  | "general"
-  | "chat"
-  | "models"
-  | "tools"
-  | "permissions"
-  | "skills"
-  | "memory"
-  | "privacy"
-  | "extensions";
+type SettingsTab = "app" | "models" | "chat" | "tools" | "privacy";
 
 const TABS: { id: SettingsTab; label: string; blurb: string; icon: LucideIcon }[] = [
-  { id: "general", label: "General", blurb: "Appearance, layout, and updates", icon: Settings },
-  { id: "chat", label: "Chat", blurb: "Prompt, behavior, and automation", icon: MessageCircle },
-  { id: "models", label: "Models", blurb: "Providers, favorites, and sampling", icon: Cpu },
-  { id: "tools", label: "Tools", blurb: "Web search and page extraction", icon: Wrench },
-  { id: "permissions", label: "Permissions", blurb: "Tool approval modes and the Auto reviewer", icon: ShieldCheck },
-  { id: "skills", label: "Skills", blurb: "Reusable instructions for a task", icon: Sparkles },
-  { id: "memory", label: "Memory", blurb: "Facts Veyra keeps about you", icon: Brain },
-  { id: "privacy", label: "Privacy", blurb: "Connectivity and data boundaries", icon: Shield },
-  { id: "extensions", label: "Extensions", blurb: "MCP servers and approvals", icon: Puzzle },
+  { id: "app", label: "App", blurb: "Interface scale and updates", icon: Settings },
+  { id: "models", label: "Models", blurb: "Connections and advanced model settings", icon: Cpu },
+  { id: "chat", label: "Chat defaults", blurb: "Instructions and new-chat behavior", icon: MessageCircle },
+  { id: "tools", label: "Tools & access", blurb: "Built-in tools, web search, and connected tools", icon: Wrench },
+  { id: "privacy", label: "Privacy & data", blurb: "Connectivity, memory, and saved facts", icon: Shield },
 ];
 
-export function SettingsPage({ onClose }: { onClose?: () => void }) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+export function SettingsPage({
+  section = "main",
+  onClose,
+}: {
+  section?: SettingsSection;
+  onClose?: () => void;
+}) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(
+    section === "tools" ? "tools" : section === "chat" ? "chat" : "app",
+  );
+  const openSettings = useSettingsStore((s) => s.openSettings);
 
   return (
     <main className="flex h-full min-w-0 flex-1 flex-col bg-[var(--color-bg)]">
@@ -73,33 +65,44 @@ export function SettingsPage({ onClose }: { onClose?: () => void }) {
               </button>
             )}
           </div>
-          <div className="space-y-1">
-            {TABS.map((tab) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-current={selected ? "page" : undefined}
-                  aria-label={tab.label}
-                  title={tab.blurb}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13.5px] transition-colors max-[900px]:justify-center max-[900px]:px-2 ${
-                    selected
-                      ? "bg-[var(--color-accent-soft)] font-medium text-white"
-                      : "text-[var(--color-text-dim)] hover:bg-white/[0.04] hover:text-white"
-                  }`}
-                >
-                  <tab.icon
-                    className={`size-[17px] shrink-0 ${
-                      selected ? "text-[var(--color-accent)]" : "text-[var(--color-text-dim)]"
+          {section === "skills" ? (
+            <button
+              type="button"
+              onClick={() => openSettings("main")}
+              className="flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13.5px] text-[var(--color-text-dim)] transition-colors hover:bg-white/[0.04] hover:text-white max-[900px]:justify-center max-[900px]:px-2"
+            >
+              <ArrowLeft className="size-[17px] shrink-0" />
+              <span className="min-w-0 flex-1 truncate max-[900px]:hidden">All settings</span>
+            </button>
+          ) : (
+            <div className="space-y-1">
+              {TABS.map((tab) => {
+                const selected = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-current={selected ? "page" : undefined}
+                    aria-label={tab.label}
+                    title={tab.blurb}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13.5px] transition-colors max-[900px]:justify-center max-[900px]:px-2 ${
+                      selected
+                        ? "bg-[var(--color-accent-soft)] font-medium text-white"
+                        : "text-[var(--color-text-dim)] hover:bg-white/[0.04] hover:text-white"
                     }`}
-                  />
-                  <span className="min-w-0 flex-1 truncate max-[900px]:hidden">{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+                  >
+                    <tab.icon
+                      className={`size-[17px] shrink-0 ${
+                        selected ? "text-[var(--color-accent)]" : "text-[var(--color-text-dim)]"
+                      }`}
+                    />
+                    <span className="min-w-0 flex-1 truncate max-[900px]:hidden">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <p className="mt-auto hidden px-2.5 text-[11.5px] leading-relaxed text-[var(--color-text-dim)]/70 max-[900px]:hidden">
             Changes save automatically.
           </p>
@@ -107,15 +110,17 @@ export function SettingsPage({ onClose }: { onClose?: () => void }) {
 
         <div className="settings-content min-w-0 flex-1 overflow-y-auto">
           <div className="w-full px-8 pb-16 pt-7 max-[900px]:px-5">
-            {activeTab === "general" && <GeneralSettings />}
-            {activeTab === "chat" && <ChatSettings />}
-            {activeTab === "models" && <ModelsSettings />}
-            {activeTab === "tools" && <ToolsSettings />}
-            {activeTab === "permissions" && <PermissionsSettings />}
-            {activeTab === "skills" && <SkillsLibrarySettings />}
-            {activeTab === "memory" && <MemorySettings />}
-            {activeTab === "privacy" && <PrivacyConnectivitySettings />}
-            {activeTab === "extensions" && <ExtensionsSettings />}
+            {section === "skills" ? (
+              <SkillsLibrarySettings />
+            ) : (
+              <>
+                {activeTab === "app" && <AppSettings />}
+                {activeTab === "models" && <ModelsSettings />}
+                {activeTab === "chat" && <ChatSettings />}
+                {activeTab === "tools" && <ToolsAndAccessSettings />}
+                {activeTab === "privacy" && <PrivacyDataSettings />}
+              </>
+            )}
           </div>
         </div>
       </div>

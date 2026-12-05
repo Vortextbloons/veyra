@@ -9,15 +9,18 @@ use crate::web_search::fetch_documents::{
     fetch_office_document, handle_epub, handle_pdf, is_epub_url, is_office_url,
 };
 use crate::web_search::fetch_html::extract_text_from_html_body;
-use crate::web_search::fetch_qwen::{handle_qwen_ai_blog, is_qwen_ai_blog_url};
-use crate::web_search::fetch_security::ssrf_check;
-use crate::web_search::fetch_types::{FetchRequest, FetchedPage, FETCH_CLIENT, MAX_BODY_BYTES};
-use crate::web_search::fetch_utils::{
-    contains_ole_compound_signature, is_epub_content_type, is_low_quality_extracted_text,
-    is_office_content_type, is_zip_archive, make_error_page, run_blocking_extraction,
-    transient_error_page, truncate_at_sentence_boundary,
+use crate::web_search::fetch_qwen::handle_qwen_ai_blog;
+use crate::web_search::fetch_security::{
+    client_for_target, resolve_validated_target, ssrf_check_with_deadline,
 };
-use crate::web_search::fetch_youtube::{handle_youtube, is_youtube_url};
+use crate::web_search::fetch_types::{FetchRequest, FetchedPage, MAX_BODY_BYTES};
+use crate::web_search::fetch_utils::{
+    decode_utf8_lossy, detect_document_kind, is_cancelled, is_epub_content_type,
+    is_low_quality_extracted_text, is_office_content_type, make_error_page, read_body_capped,
+    run_blocking_extraction, transient_error_page, truncate_at_sentence_boundary, DocumentKind,
+    FetchIoError,
+};
+use crate::web_search::fetch_youtube::handle_youtube;
 
 const FETCH_MAX_ATTEMPTS: u32 = 2;
 const FETCH_MAX_REDIRECTS: usize = 5;
@@ -63,8 +66,23 @@ impl FetchFailure {
     }
 }
 
+impl From<FetchIoError> for FetchFailure {
+    fn from(error: FetchIoError) -> Self {
+        Self {
+            status: error.status,
+            reason: error.reason,
+            retryable: error.status == "network",
+            retry_after: None,
+        }
+    }
+}
+
 fn remaining_budget(deadline: Option<Instant>) -> Option<Duration> {
     deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()))
+}
+
+fn timeout_failure() -> FetchFailure {
+    FetchFailure::new("timeout", "Fetch time budget exhausted", false)
 }
 
 /// Resolve a `Location` header against the URL that produced it.
@@ -82,33 +100,47 @@ fn resolve_redirect_target(current: &url::Url, location: &str) -> Result<url::Ur
     Ok(next)
 }
 
-/// GET a URL, following redirects manually so every hop can be SSRF-checked.
-/// Returns the final response together with the URL it was served from.
+/// GET a URL, following redirects manually so every hop is SSRF-checked and
+/// DNS-pinned, and reading the body with a cap enforced while streaming.
+/// Returns the final body, the URL it was served from, and its content type.
 async fn fetch_following_redirects(
     start: &url::Url,
     timeout: Duration,
     deadline: Option<Instant>,
-) -> Result<(reqwest::Response, url::Url), FetchFailure> {
+) -> Result<(Vec<u8>, url::Url, String), FetchFailure> {
     let mut current = start.clone();
 
     for _ in 0..=FETCH_MAX_REDIRECTS {
         let effective = match remaining_budget(deadline) {
             Some(remaining) => {
                 if remaining < Duration::from_millis(150) {
-                    return Err(FetchFailure::new(
-                        "timeout",
-                        "Fetch time budget exhausted",
-                        false,
-                    ));
+                    return Err(timeout_failure());
                 }
                 remaining.min(timeout)
             }
             None => timeout,
         };
 
-        let response = match tokio::time::timeout(
+        // Resolve and validate before connecting, then pin the connection to
+        // the validated IP so a second DNS answer cannot rebind the host.
+        let target = resolve_validated_target(&current, deadline)
+            .await
+            .map_err(|reason| {
+                let status = if reason.contains("budget") || reason.contains("timed out") {
+                    "timeout"
+                } else {
+                    "ssrf_blocked"
+                };
+                FetchFailure::new(status, reason, false)
+            })?;
+        let client = client_for_target(&current, &target);
+
+        let mut response = match tokio::time::timeout(
             effective,
-            FETCH_CLIENT.get(current.clone()).timeout(effective).send(),
+            client
+                .get(current.clone())
+                .timeout(effective)
+                .send(),
         )
         .await
         {
@@ -131,8 +163,16 @@ async fn fetch_following_redirects(
         };
 
         let status = response.status();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_lowercase();
+
         if status.is_success() {
-            return Ok((response, current));
+            let body = read_body_capped(&mut response, MAX_BODY_BYTES, deadline).await?;
+            return Ok((body, current, content_type));
         }
 
         if status.is_redirection() {
@@ -150,8 +190,13 @@ async fn fetch_following_redirects(
                 ));
             };
             let next = resolve_redirect_target(&current, location)?;
-            if let Err(reason) = ssrf_check(&next).await {
-                return Err(FetchFailure::new("ssrf_blocked", reason, false));
+            if let Err(reason) = ssrf_check_with_deadline(&next, deadline).await {
+                let status = if reason.contains("budget") || reason.contains("timed out") {
+                    "timeout"
+                } else {
+                    "ssrf_blocked"
+                };
+                return Err(FetchFailure::new(status, reason, false));
             }
             current = next;
             continue;
@@ -180,6 +225,11 @@ async fn fetch_following_redirects(
 async fn fetch_one(req: FetchRequest) -> FetchedPage {
     let url = req.url.clone();
     let max_chars = req.max_chars;
+    let deadline = req.deadline;
+
+    if is_cancelled(deadline) {
+        return transient_error_page(&url, "timeout", "Fetch time budget exhausted");
+    }
 
     let parsed = match url::Url::parse(&url) {
         Ok(p) => p,
@@ -194,8 +244,8 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         }
     };
 
-    let youtube_url = is_youtube_url(&parsed);
-    let qwen_blog_url = is_qwen_ai_blog_url(&parsed);
+    let youtube_url = crate::web_search::fetch_youtube::is_youtube_url(&parsed);
+    let qwen_blog_url = crate::web_search::fetch_qwen::is_qwen_ai_blog_url(&parsed);
 
     if let Some(cached) = fetch_cache::read(&url, max_chars, &req.cache_dir) {
         if cached.status == "ok" {
@@ -227,8 +277,13 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         }
     }
 
-    if let Err(reason) = ssrf_check(&parsed).await {
-        return make_error_page(&url, max_chars, "ssrf_blocked", &reason, &req.cache_dir);
+    if let Err(reason) = ssrf_check_with_deadline(&parsed, deadline).await {
+        let status = if reason.contains("budget") || reason.contains("timed out") {
+            "timeout"
+        } else {
+            "ssrf_blocked"
+        };
+        return make_error_page(&url, max_chars, status, &reason, &req.cache_dir);
     }
     if youtube_url {
         if !req.advanced_search_bundle_enabled {
@@ -240,32 +295,34 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                 &req.cache_dir,
             );
         }
-        return handle_youtube(&url, max_chars, &req.cache_dir).await;
+        return handle_youtube(&req).await;
     }
 
-    if is_qwen_ai_blog_url(&parsed) {
-        return handle_qwen_ai_blog(&url, &parsed, max_chars, &req.cache_dir).await;
+    // The vendor-specific Qwen path is part of the advanced bundle; with the
+    // bundle off, fall through to generic HTML extraction instead of calling
+    // undocumented endpoints.
+    if qwen_blog_url && req.advanced_search_bundle_enabled {
+        return handle_qwen_ai_blog(&req, &parsed).await;
     }
 
     let timeout = Duration::from_secs(req.timeout_secs.clamp(2, 30));
 
     let mut attempt = 0u32;
     let fetched = loop {
-        let attempt_timeout = match remaining_budget(req.deadline) {
+        if is_cancelled(deadline) {
+            break Err(timeout_failure());
+        }
+        let attempt_timeout = match remaining_budget(deadline) {
             Some(remaining) => {
                 if remaining < Duration::from_millis(200) {
-                    break Err(FetchFailure::new(
-                        "timeout",
-                        "Fetch time budget exhausted",
-                        false,
-                    ));
+                    break Err(timeout_failure());
                 }
                 remaining.min(timeout)
             }
             None => timeout,
         };
 
-        match fetch_following_redirects(&parsed, attempt_timeout, req.deadline).await {
+        match fetch_following_redirects(&parsed, attempt_timeout, deadline).await {
             Ok(response) => break Ok(response),
             Err(failure) => {
                 let budget_left = remaining_budget(req.deadline)
@@ -283,7 +340,7 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         }
     };
 
-    let (response, final_url) = match fetched {
+    let (body_bytes, final_url, content_type) = match fetched {
         Ok(fetched) => fetched,
         Err(failure) => {
             return make_error_page(
@@ -295,13 +352,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
             );
         }
     };
-
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_lowercase();
 
     let is_pdf = content_type.contains("application/pdf");
     if !content_type.is_empty()
@@ -320,228 +370,127 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         );
     }
 
-    let body_bytes = match response.bytes().await {
-        Ok(b) => b,
-        Err(e) => {
-            return make_error_page(
-                &url,
-                max_chars,
-                "network",
-                &format!("Failed to read body: {e}"),
-                &req.cache_dir,
-            )
-        }
+    let is_office = is_office_content_type(&content_type) || is_office_url(&url);
+    let is_epub = is_epub_content_type(&content_type) || is_epub_url(&url);
+    let hint = if is_office {
+        DocumentKind::Office
+    } else if is_epub {
+        DocumentKind::Epub
+    } else {
+        DocumentKind::Auto
     };
 
-    if body_bytes.len() > MAX_BODY_BYTES {
-        return make_error_page(
-            &url,
-            max_chars,
-            "too_large",
-            &format!("Response exceeds {} MB", MAX_BODY_BYTES / (1024 * 1024)),
-            &req.cache_dir,
-        );
-    }
-
-    if is_pdf {
-        if !req.advanced_search_bundle_enabled {
-            return make_error_page(
-                &url,
-                max_chars,
-                "extraction",
-                "Advanced Search Bundle is disabled (PDF extraction unavailable)",
-                &req.cache_dir,
-            );
-        }
-        let result = run_blocking_extraction(&url, {
-            let url = url.clone();
-            let body_bytes = body_bytes.to_vec();
-            let cache_dir = req.cache_dir.clone();
-            move || handle_pdf(&url, &body_bytes, max_chars, &cache_dir)
-        })
-        .await;
-        if result.status == "ok" {
-            return result;
-        }
-        return result;
-    }
-
-    // Detect Office documents by content-type or URL extension
-    let is_office = is_office_content_type(&content_type) || is_office_url(&url);
-    if is_office {
-        if !req.advanced_search_bundle_enabled {
-            return make_error_page(
-                &url,
-                max_chars,
-                "extraction",
-                "Advanced Search Bundle is disabled (Office document extraction unavailable)",
-                &req.cache_dir,
-            );
-        }
-        let result = run_blocking_extraction(&url, {
-            let url = url.clone();
-            let body_bytes = body_bytes.to_vec();
-            let cache_dir = req.cache_dir.clone();
-            move || fetch_office_document(&url, &body_bytes, max_chars, &cache_dir)
-        })
-        .await;
-        if result.status == "ok" {
-            return result;
-        }
-        return result;
-    }
-
-    // Detect EPUB by content-type or URL extension
-    let is_epub = is_epub_content_type(&content_type) || is_epub_url(&url);
-    if is_epub {
-        if !req.advanced_search_bundle_enabled {
-            return make_error_page(
-                &url,
-                max_chars,
-                "extraction",
-                "Advanced Search Bundle is disabled (EPUB extraction unavailable)",
-                &req.cache_dir,
-            );
-        }
-        let result = run_blocking_extraction(&url, {
-            let url = url.clone();
-            let body_bytes = body_bytes.to_vec();
-            let cache_dir = req.cache_dir.clone();
-            move || handle_epub(&url, &body_bytes, max_chars, &cache_dir)
-        })
-        .await;
-        if result.status == "ok" {
-            return result;
-        }
-        return result;
-    }
-
-    // Some servers mislabel PDF/Office payloads as HTML or wrap them in a minimal HTML shell.
-    if body_bytes.len() >= 4 && &body_bytes[0..4] == b"%PDF" {
-        if req.advanced_search_bundle_enabled {
-            let result = run_blocking_extraction(&url, {
-                let url = url.clone();
-                let body_bytes = body_bytes.to_vec();
-                let cache_dir = req.cache_dir.clone();
-                move || handle_pdf(&url, &body_bytes, max_chars, &cache_dir)
-            })
-            .await;
-            if result.status == "ok" {
-                return result;
-            }
-            return result;
-        }
-        return make_error_page(
-            &url,
-            max_chars,
-            "extraction",
-            "Advanced Search Bundle is disabled (PDF extraction unavailable)",
-            &req.cache_dir,
-        );
-    }
-
-    if contains_ole_compound_signature(&body_bytes) || is_zip_archive(&body_bytes) {
-        if req.advanced_search_bundle_enabled {
-            let result = run_blocking_extraction(&url, {
-                let url = url.clone();
-                let body_bytes = body_bytes.to_vec();
-                let cache_dir = req.cache_dir.clone();
-                move || fetch_office_document(&url, &body_bytes, max_chars, &cache_dir)
-            })
-            .await;
-            if result.status == "ok" {
-                return result;
-            }
-            return result;
-        }
-        return make_error_page(
-            &url,
-            max_chars,
-            "extraction",
-            "Advanced Search Bundle is disabled (Office document extraction unavailable)",
-            &req.cache_dir,
-        );
-    }
-
-    // Offload CPU-heavy DOM parsing (readability + scraper) to a blocking thread.
-    let body = String::from_utf8_lossy(&body_bytes).to_string();
-    let extraction_result = run_blocking_extraction(&url, {
+    // One blocking job does signature detection, extraction, truncation and
+    // cache writes. The body is moved in rather than cloned for each branch,
+    // and the OLE/ZIP scan no longer runs on an async worker.
+    let bundle_enabled = req.advanced_search_bundle_enabled;
+    run_blocking_extraction(&url, {
         let url = url.clone();
-        let body = body.clone();
-        let parsed_url = final_url.clone();
-        move || match extract_text_from_html_body(&body, &parsed_url) {
-            Ok((content, title)) => FetchedPage {
-                url,
-                status: "ok".into(),
-                title,
-                content: Some(content),
-                error_reason: None,
-                source_type: Some("webpage".into()),
-                extraction_method: Some("readability".into()),
-                char_count: None,
-            },
-            Err(reason) => FetchedPage {
-                url,
-                status: "extraction".into(),
-                title: None,
-                content: None,
-                error_reason: Some(reason.to_string()),
-                source_type: None,
-                extraction_method: None,
-                char_count: None,
-            },
+        let cache_dir = req.cache_dir.clone();
+        move || {
+            match detect_document_kind(&body_bytes, hint) {
+                DocumentKind::Pdf => {
+                    if !bundle_enabled {
+                        return make_error_page(
+                            &url,
+                            max_chars,
+                            "extraction",
+                            "Advanced Search Bundle is disabled (PDF extraction unavailable)",
+                            &cache_dir,
+                        );
+                    }
+                    handle_pdf(&url, &body_bytes, max_chars, &cache_dir)
+                }
+                DocumentKind::Office => {
+                    if !bundle_enabled {
+                        return make_error_page(
+                            &url,
+                            max_chars,
+                            "extraction",
+                            "Advanced Search Bundle is disabled (Office document extraction unavailable)",
+                            &cache_dir,
+                        );
+                    }
+                    fetch_office_document(&url, &body_bytes, max_chars, &cache_dir)
+                }
+                DocumentKind::Epub => {
+                    if !bundle_enabled {
+                        return make_error_page(
+                            &url,
+                            max_chars,
+                            "extraction",
+                            "Advanced Search Bundle is disabled (EPUB extraction unavailable)",
+                            &cache_dir,
+                        );
+                    }
+                    handle_epub(&url, &body_bytes, max_chars, &cache_dir)
+                }
+                DocumentKind::Html => {
+                    if is_cancelled(deadline) {
+                        return transient_error_page(&url, "timeout", "Fetch time budget exhausted");
+                    }
+                    // `from_utf8` reuses the buffer for the common valid case.
+                    let body = decode_utf8_lossy(body_bytes);
+                    match extract_text_from_html_body(&body, &final_url, deadline) {
+                        Ok((content, title)) => {
+                            if is_cancelled(deadline) {
+                                return transient_error_page(
+                                    &url,
+                                    "timeout",
+                                    "Fetch time budget exhausted",
+                                );
+                            }
+                            let content_trimmed = content.trim();
+                            if is_low_quality_extracted_text(content_trimmed) {
+                                return make_error_page(
+                                    &url,
+                                    max_chars,
+                                    "extraction",
+                                    "Extraction returned binary or garbled content (likely a mislabeled document download)",
+                                    &cache_dir,
+                                );
+                            }
+                            let content = truncate_at_sentence_boundary(content_trimmed, max_chars);
+                            let title = title.unwrap_or_else(|| url.clone());
+
+                            let entry = fetch_cache::CachedEntry {
+                                url: url.clone(),
+                                fetched_at_unix: fetch_cache::now_unix_static(),
+                                ttl_secs: 24 * 60 * 60,
+                                status: "ok".into(),
+                                title: Some(title.clone()),
+                                content: Some(content.clone()),
+                                error_reason: None,
+                                max_chars,
+                            };
+                            if let Err(e) = fetch_cache::write(&url, max_chars, &entry, &cache_dir) {
+                                eprintln!("[web_fetch] cache write failed: {e}");
+                            }
+
+                            FetchedPage {
+                                url,
+                                status: "ok".into(),
+                                title: Some(title),
+                                content: Some(content),
+                                error_reason: None,
+                                source_type: Some("webpage".into()),
+                                extraction_method: Some("readability".into()),
+                                char_count: None,
+                            }
+                        }
+                        Err("cancelled") => {
+                            transient_error_page(&url, "timeout", "Fetch time budget exhausted")
+                        }
+                        Err(reason) => {
+                            make_error_page(&url, max_chars, "extraction", reason, &cache_dir)
+                        }
+                    }
+                }
+                DocumentKind::Auto => unreachable!("detect_document_kind resolves Auto"),
+            }
         }
     })
-    .await;
-
-    if extraction_result.status != "ok" {
-        let reason = extraction_result
-            .error_reason
-            .unwrap_or_else(|| "HTML extraction failed".into());
-        return make_error_page(&url, max_chars, "extraction", &reason, &req.cache_dir);
-    }
-
-    let primary_content = extraction_result.content.unwrap_or_default();
-    let primary_title = extraction_result.title;
-
-    let content_trimmed = primary_content.trim();
-    if is_low_quality_extracted_text(content_trimmed) {
-        return make_error_page(
-            &url,
-            max_chars,
-            "extraction",
-            "Extraction returned binary or garbled content (likely a mislabeled document download)",
-            &req.cache_dir,
-        );
-    }
-
-    let content = truncate_at_sentence_boundary(content_trimmed, max_chars);
-    let title = primary_title.unwrap_or_else(|| url.clone());
-
-    let entry = fetch_cache::CachedEntry {
-        url: url.clone(),
-        fetched_at_unix: fetch_cache::now_unix_static(),
-        ttl_secs: 24 * 60 * 60,
-        status: "ok".into(),
-        title: Some(title.clone()),
-        content: Some(content.clone()),
-        error_reason: None,
-        max_chars,
-    };
-    if let Err(e) = fetch_cache::write(&url, max_chars, &entry, &req.cache_dir) {
-        eprintln!("[web_fetch] cache write failed: {e}");
-    }
-
-    FetchedPage {
-        url,
-        status: "ok".into(),
-        title: Some(title),
-        content: Some(content),
-        error_reason: None,
-        source_type: Some("webpage".into()),
-        extraction_method: Some("readability".into()),
-        char_count: None,
-    }
+    .await
 }
 
 #[tauri::command]
@@ -587,7 +536,25 @@ pub async fn fetch_and_extract_pages(
         let cache_dir = cache_dir.clone();
         let url_for_error = url.clone();
         let handle = tokio::spawn(async move {
+            // An expired deadline must fail immediately; queued tasks must not
+            // acquire a permit or get a fresh allowance to run anyway.
+            let budget = deadline.saturating_duration_since(Instant::now());
+            if budget.is_zero() {
+                return Some(transient_error_page(
+                    &url,
+                    "timeout",
+                    "Fetch budget exhausted",
+                ));
+            }
             let _permit = permit_source.acquire_owned().await.ok()?;
+            let budget = deadline.saturating_duration_since(Instant::now());
+            if budget.is_zero() {
+                return Some(transient_error_page(
+                    &url,
+                    "timeout",
+                    "Fetch budget exhausted",
+                ));
+            }
             let req = FetchRequest {
                 url: url.clone(),
                 timeout_secs: timeout,
@@ -597,11 +564,9 @@ pub async fn fetch_and_extract_pages(
                 deadline: Some(deadline),
                 max_attempts: effective_max_attempts,
             };
-            // Hard stop for the page, including extraction work that the network
-            // deadline does not cover.
-            let budget = deadline
-                .saturating_duration_since(Instant::now())
-                .max(Duration::from_millis(1_500));
+            // Hard stop for the page, including extraction work that the
+            // network deadline does not cover. No floor: a shared budget that
+            // is already gone returns at once.
             match tokio::time::timeout(budget, fetch_one(req)).await {
                 Ok(page) => Some(page),
                 Err(_) => Some(transient_error_page(
@@ -681,5 +646,11 @@ mod tests {
             fetch_retry_delay(2, Some(Duration::from_secs(7))),
             Duration::from_secs(7)
         );
+    }
+
+    #[test]
+    fn expired_deadline_has_no_remaining_budget() {
+        let expired = Instant::now() - Duration::from_secs(1);
+        assert_eq!(remaining_budget(Some(expired)), Some(Duration::ZERO));
     }
 }

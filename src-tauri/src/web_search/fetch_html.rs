@@ -1,6 +1,8 @@
 use crate::web_search::fetch_types::MIN_CONTENT_CHARS;
+use crate::web_search::fetch_utils::is_cancelled;
 use htmd::convert as htmd_convert;
 use scraper::{Html, Selector};
+use std::time::Instant;
 
 /// Minimal HTML entity decoder for the few common entities YouTube's caption
 /// XML uses (`&amp;` `&lt;` `&gt;` `&quot;` `&#39;` `&nbsp;` and numeric refs).
@@ -50,6 +52,13 @@ pub(crate) fn decode_html_entities(s: &str) -> String {
 }
 
 pub(crate) fn strip_html_to_text(html: &str) -> String {
+    strip_html_to_text_with_deadline(html, None)
+}
+
+pub(crate) fn strip_html_to_text_with_deadline(html: &str, deadline: Option<Instant>) -> String {
+    if is_cancelled(deadline) {
+        return String::new();
+    }
     let document = Html::parse_document(html);
     document
         .root_element()
@@ -63,7 +72,11 @@ pub(crate) fn strip_html_to_text(html: &str) -> String {
 pub(crate) fn extract_text_from_html_body(
     html: &str,
     _parsed: &url::Url,
+    deadline: Option<Instant>,
 ) -> Result<(String, Option<String>), &'static str> {
+    if is_cancelled(deadline) {
+        return Err("cancelled");
+    }
     let document = Html::parse_document(html);
     let title = Selector::parse("title")
         .ok()
@@ -82,12 +95,18 @@ pub(crate) fn extract_text_from_html_body(
         }
     }
 
-    let fallback = extract_paragraphs_from_document(&document);
+    let fallback = extract_paragraphs_from_document(&document, deadline);
+    if is_cancelled(deadline) {
+        return Err("cancelled");
+    }
     if fallback.trim().len() >= MIN_CONTENT_CHARS {
         return Ok((fallback, title));
     }
 
-    let regex = extract_paragraphs_regex(html);
+    let regex = extract_paragraphs_regex(html, deadline);
+    if is_cancelled(deadline) {
+        return Err("cancelled");
+    }
     if regex.trim().len() >= MIN_CONTENT_CHARS {
         return Ok((regex, title));
     }
@@ -108,13 +127,16 @@ pub(crate) fn extract_text_from_html_body(
 
 /// Extracts text from paragraphs, list items, headings, and blockquotes in a
 /// parsed `scraper::Html` document, joined with double newlines.
-fn extract_paragraphs_from_document(document: &Html) -> String {
+fn extract_paragraphs_from_document(document: &Html, deadline: Option<Instant>) -> String {
     let sel = Selector::parse(
         "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, article, section, td, dt, dd, figcaption",
     )
     .expect("static selector must parse");
     let mut out = String::new();
-    for element in document.select(&sel) {
+    for (index, element) in document.select(&sel).enumerate() {
+        if index % 32 == 0 && is_cancelled(deadline) {
+            return out;
+        }
         let mut text = String::new();
         for part in element.text().map(str::trim).filter(|s| !s.is_empty()) {
             if !text.is_empty() {
@@ -132,21 +154,57 @@ fn extract_paragraphs_from_document(document: &Html) -> String {
     out
 }
 
+/// Case-insensitive ASCII search that returns byte offsets into the original
+/// string. Lowercasing the whole document changes byte offsets for non-ASCII
+/// text (e.g. `İ` becomes two bytes), so the old approach could slice inside a
+/// UTF-8 code point and panic. All needles here are ASCII and start with `<`,
+/// which cannot occur inside a multibyte UTF-8 sequence, so offsets are always
+/// char boundaries.
+fn find_ascii_case_insensitive(haystack: &str, needle: &str, from: usize) -> Option<usize> {
+    if needle.is_empty() || from > haystack.len() {
+        return None;
+    }
+    let bytes = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    let mut i = from;
+    while i + needle.len() <= bytes.len() {
+        if bytes[i..i + needle.len()]
+            .iter()
+            .zip(needle)
+            .all(|(h, n)| h.eq_ignore_ascii_case(n))
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 /// Last-resort regex extraction of <p> and other block elements when scraper yields nothing.
-fn extract_paragraphs_regex(html: &str) -> String {
-    let mut out = String::new();
-    let lower = html.to_lowercase();
-    let tags: &[&str] = &[
-        "<p", "<article", "<section", "<td", "<li", "<h1", "<h2", "<h3", "<h4", "<h5", "<h6",
+fn extract_paragraphs_regex(html: &str, deadline: Option<Instant>) -> String {
+    const TAGS: [(&str, &str); 11] = [
+        ("<p", "</p>"),
+        ("<article", "</article>"),
+        ("<section", "</section>"),
+        ("<td", "</td>"),
+        ("<li", "</li>"),
+        ("<h1", "</h1>"),
+        ("<h2", "</h2>"),
+        ("<h3", "</h3>"),
+        ("<h4", "</h4>"),
+        ("<h5", "</h5>"),
+        ("<h6", "</h6>"),
     ];
+    let mut out = String::new();
     let mut i = 0usize;
-    'outer: while i < lower.len() {
-        for tag in tags {
-            if let Some(pos) = find_subslice(lower.as_bytes()[i..].as_ref(), tag.as_bytes()) {
-                let abs = i + pos;
-                let close_tag = format!("</{}>", &tag[1..]);
-                if let Some(end_rel) = lower[abs..].find(&close_tag) {
-                    let block = &html[abs..abs + end_rel];
+    'outer: while i < html.len() {
+        if is_cancelled(deadline) {
+            return out;
+        }
+        for (tag, close_tag) in TAGS {
+            if let Some(abs) = find_ascii_case_insensitive(html, tag, i) {
+                if let Some(end) = find_ascii_case_insensitive(html, close_tag, abs + tag.len()) {
+                    let block = &html[abs..end];
                     let mut text = String::new();
                     for part in block
                         .split('<')
@@ -165,7 +223,7 @@ fn extract_paragraphs_regex(html: &str) -> String {
                         }
                         out.push_str(&cleaned);
                     }
-                    i = abs + end_rel + close_tag.len();
+                    i = end + close_tag.len();
                     continue 'outer;
                 }
             }
@@ -184,15 +242,6 @@ pub(crate) fn compact_whitespace(text: &str) -> String {
         out.push_str(part);
     }
     out
-}
-
-pub(crate) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
 }
 
 #[cfg(test)]
@@ -215,7 +264,7 @@ mod tests {
             </html>
         "#;
         let url = url::Url::parse("https://example.com/post").unwrap();
-        let (content, title) = extract_text_from_html_body(html, &url).unwrap();
+        let (content, title) = extract_text_from_html_body(html, &url, None).unwrap();
         assert_eq!(title.as_deref(), Some("Example Article"));
         assert!(content.contains("Main Heading"));
         assert!(content.contains("interesting technical topic"));
@@ -235,9 +284,25 @@ mod tests {
             </html>
         "#;
         let url = url::Url::parse("https://example.com/plain").unwrap();
-        let (content, title) = extract_text_from_html_body(html, &url).unwrap();
+        let (content, title) = extract_text_from_html_body(html, &url, None).unwrap();
         assert_eq!(title.as_deref(), Some("Plain Page"));
         assert!(content.contains("First paragraph"));
         assert!(content.contains("Second paragraph"));
+    }
+
+    #[test]
+    fn regex_fallback_handles_multibyte_text_before_tags() {
+        // Lowercasing this HTML would change byte offsets (İ -> "i̇"), which
+        // previously made the regex fallback slice inside a code point.
+        let html = "İstanbul — 世界 <P>Bu paragraf yeterince uzun ve Türkçe karakterler içeriyor, böylece bayt indeksleri güvenli olmalı.</P>";
+        let extracted = extract_paragraphs_regex(html, None);
+        assert!(extracted.contains("Türkçe karakterler"));
+    }
+
+    #[test]
+    fn ascii_case_insensitive_search_preserves_byte_offsets() {
+        let html = "İ <DiV>merhaba</div>";
+        assert_eq!(find_ascii_case_insensitive(html, "<div", 0), Some(3));
+        assert_eq!(find_ascii_case_insensitive(html, "</DIV>", 8), Some(15));
     }
 }

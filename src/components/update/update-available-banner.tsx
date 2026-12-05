@@ -17,7 +17,7 @@ export function UpdateAvailableBanner() {
   const installUpdate = useUpdateStore((s) => s.installUpdate);
   const dismissedUpdateVersion = useSettingsStore((s) => s.dismissedUpdateVersion);
   const dismissUpdateVersion = useSettingsStore((s) => s.dismissUpdateVersion);
-  const setActiveNav = useSettingsStore((s) => s.setActiveNav);
+  const openSettings = useSettingsStore((s) => s.openSettings);
 
   const latest =
     result?.status === "update-available" ? result.latest : null;
@@ -44,8 +44,8 @@ export function UpdateAvailableBanner() {
   }, [dismissUpdateVersion, latest]);
 
   const handleOpenSettings = useCallback(() => {
-    setActiveNav("settings");
-  }, [setActiveNav]);
+    openSettings();
+  }, [openSettings]);
 
   if (!visible || !latest) {
     return null;

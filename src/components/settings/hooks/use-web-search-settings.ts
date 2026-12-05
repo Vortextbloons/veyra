@@ -26,6 +26,8 @@ export function useWebSearchSettings() {
   const setWebSearchPerPageTimeoutSecs = useSettingsStore((s) => s.setWebSearchPerPageTimeoutSecs);
   const webSearchFetchMaxCharsPerSource = useSettingsStore((s) => s.webSearchFetchMaxCharsPerSource);
   const setWebSearchFetchMaxCharsPerSource = useSettingsStore((s) => s.setWebSearchFetchMaxCharsPerSource);
+  const webSearchSpeedPreset = useSettingsStore((s) => s.webSearchSpeedPreset);
+  const setWebSearchSpeedPreset = useSettingsStore((s) => s.setWebSearchSpeedPreset);
   const advancedSearchBundleEnabled = useSettingsStore((s) => s.advancedSearchBundleEnabled);
   const setAdvancedSearchBundleEnabled = useSettingsStore((s) => s.setAdvancedSearchBundleEnabled);
   const bundleArxivSearch = useSettingsStore((s) => s.bundleArxivSearch);
@@ -128,6 +130,8 @@ export function useWebSearchSettings() {
     setWebSearchPerPageTimeoutSecs,
     webSearchFetchMaxCharsPerSource,
     setWebSearchFetchMaxCharsPerSource,
+    webSearchSpeedPreset,
+    setWebSearchSpeedPreset,
     advancedSearchBundleEnabled,
     setAdvancedSearchBundleEnabled,
     bundleArxivSearch,

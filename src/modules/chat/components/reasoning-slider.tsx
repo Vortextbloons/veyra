@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Brain, Check, ChevronRight, RefreshCw } from "lucide-react";
+import { Check, ChevronRight, RefreshCw } from "lucide-react";
 import {
   REASONING_LEVEL_LABELS,
   type ReasoningControl,
@@ -10,8 +10,8 @@ import {
 const POPOVER_WIDTH = 248;
 const VIEWPORT_PAD = 12;
 const POPOVER_GAP = 8;
-/** Half the `.reasoning-slider` thumb width, so the filled track starts and ends under the thumb's center. */
-const THUMB_INSET = 9;
+/** Half the thumb width, so the rail, stops, fill, and thumb share the same centers. */
+const THUMB_INSET = 12;
 
 type ReasoningSliderProps = {
   levels: ReasoningLevel[];
@@ -27,7 +27,7 @@ type ReasoningSliderProps = {
 
 /**
  * Discrete effort slider. Rendered inside the composer popover, so every stop is
- * a level the selected model actually advertises and the thumb snaps between them.
+ * a level the selected model actually advertises and the thumb glides between them.
  */
 function ReasoningTrack({
   levels,
@@ -48,23 +48,23 @@ function ReasoningTrack({
     <div className="relative flex h-8 items-center">
       <div
         aria-hidden
-        className="absolute h-3.5 rounded-full bg-white/10"
-        style={{ left: THUMB_INSET / 2, right: THUMB_INSET / 2 }}
+        className="absolute h-4 rounded-full bg-white/10"
+        style={{ left: THUMB_INSET, right: THUMB_INSET }}
       >
         <div
-          className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-150 ease-out"
+          className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{ width: `${percent}%` }}
         />
       </div>
       <div
         aria-hidden
         className="pointer-events-none absolute inset-y-0"
-        style={{ left: THUMB_INSET / 2, right: THUMB_INSET / 2 }}
+        style={{ left: THUMB_INSET, right: THUMB_INSET }}
       >
         {levels.map((level, stop) => (
           <span
             key={level}
-            className={`absolute top-1/2 size-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/45 ${
+            className={`absolute top-1/2 size-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/45 transition-opacity duration-200 ${
               stop === index ? "opacity-0" : ""
             }`}
             style={{ left: `${(stop / max) * 100}%` }}
@@ -81,8 +81,18 @@ function ReasoningTrack({
         onChange={(event) => onChange(levels[Number(event.target.value)] ?? levels[0])}
         aria-label="Reasoning effort"
         aria-valuetext={REASONING_LEVEL_LABELS[value] ?? "Off"}
-        className="reasoning-slider relative z-10 h-8 w-full cursor-pointer appearance-none bg-transparent disabled:cursor-not-allowed disabled:opacity-40"
+        className="reasoning-slider absolute inset-0 z-10 h-full w-full cursor-pointer appearance-none bg-transparent disabled:cursor-not-allowed"
       />
+      <div
+        aria-hidden
+        className="reasoning-thumb pointer-events-none absolute inset-y-0 z-20"
+        style={{ left: THUMB_INSET, right: THUMB_INSET }}
+      >
+        <span
+          className="reasoning-thumb-dot absolute top-1/2 size-6 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/30 bg-white shadow-[0_1px_4px_rgba(0,0,0,0.45),0_0_0_3px_rgba(0,0,0,0.12)] transition-[left,box-shadow,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{ left: `${percent}%` }}
+        />
+      </div>
     </div>
   );
 }
@@ -199,7 +209,7 @@ export function ReasoningSlider({
         title={title}
         disabled={disabled}
         onClick={togglePopover}
-        className={`flex h-7 items-center gap-1 rounded-md px-1.5 text-[9.5px] font-medium uppercase tracking-[0.1em] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+        className={`flex h-7 items-center justify-center rounded-md px-1.5 text-[9.5px] font-medium uppercase tracking-[0.1em] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
           open
             ? "bg-white/[0.06] text-white"
             : active
@@ -207,11 +217,7 @@ export function ReasoningSlider({
               : "text-[var(--color-text-dim)] hover:bg-white/5 hover:text-white"
         }`}
       >
-        <Brain className={`size-3.5 shrink-0 ${checking ? "animate-pulse" : ""}`} />
-        <span className="min-w-8 text-left">{label}</span>
-        <ChevronRight
-          className={`size-3 shrink-0 opacity-60 transition-transform ${open ? "-rotate-90" : ""}`}
-        />
+        <span className="min-w-10 text-center">{label}</span>
       </button>
 
       {expanded &&

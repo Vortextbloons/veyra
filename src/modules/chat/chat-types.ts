@@ -5,6 +5,7 @@ import type { AgentSession } from "@/modules/agents/agent-types";
 import type { SearchResult, SourceFetch } from "@/modules/web-search/types";
 import type { InteractiveAnswer } from "@/modules/chat/interactive-answer";
 import type { Artifact } from "@/modules/chat/artifact";
+import type { HtmlPreview } from "@/modules/chat/html-preview";
 import type { SkillInvocation } from "@/modules/extensions/extension-types";
 
 export type ChatRole = "user" | "assistant" | "system";
@@ -80,6 +81,7 @@ export interface ChatMessage {
   interactiveAnswer?: InteractiveAnswer;
   /** Finished HTML, code, or document output owned by this assistant message. */
   artifact?: Artifact;
+  htmlPreview?: HtmlPreview;
   /** Internal regeneration link; removed from provider history and consumed when replacement output saves. */
   artifactReplacement?: { userMessageId: string; assistantMessageId: string };
   /** Model id that produced this assistant message. Used to render the
@@ -121,6 +123,9 @@ export interface Conversation {
 export interface ContextStats {
   inputTokens?: number;
   outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  firstTokenMs?: number;
   estimatedTokens: number;
   contextLimit: number;
   percentUsed: number;

@@ -10,7 +10,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Toggle } from "@/components/toggle";
 import { ConfirmDangerModal } from "@/components/confirm-danger-modal";
 import { useProjectStore } from "@/modules/projects/project-store";
 import type { MemoryRecord } from "@/modules/memory/memory-types";
@@ -274,7 +273,6 @@ function MemoryFactRow({ record, railClass, onSave, onDelete }: MemoryFactRowPro
 
 export function MemorySettings() {
   const enabled = useMemoryStore((s) => s.enabled);
-  const setEnabled = useMemoryStore((s) => s.setEnabled);
   const records = useMemoryStore((s) => s.records);
   const loading = useMemoryStore((s) => s.loading);
   const storeError = useMemoryStore((s) => s.error);
@@ -293,7 +291,6 @@ export function MemorySettings() {
   const [composerText, setComposerText] = useState("");
   const [composerScope, setComposerScope] = useState<string>(MEMORY_SCOPE_PERSONAL);
   const [adding, setAdding] = useState(false);
-  const [toggling, setToggling] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -403,41 +400,6 @@ export function MemorySettings() {
       ? "all saved memories"
       : `“${projectName(effectiveClearScope)}”`;
 
-  const handleToggle = async (next: boolean) => {
-    if (toggling) return;
-    setToggling(true);
-    setActionError(null);
-    try {
-      // The store persists the switch before resolving, so wait for the write
-      // instead of reporting a success the encrypted file never saw.
-      await setEnabled(next);
-      const applied = useMemoryStore.getState().enabled;
-      if (applied !== next) {
-        setActionError(
-          next
-            ? "Memory stays off because the setting could not be written to encrypted storage."
-            : "Memory is off for this session, but the setting could not be written to encrypted storage. It may be on again after restart.",
-        );
-        return;
-      }
-      setAnnouncement(
-        applied
-          ? "Memory on. Facts are recalled before turns and collected after them."
-          : "Memory off. Facts are no longer recalled or collected automatically.",
-      );
-    } catch (cause) {
-      // A failed disable still leaves memory off in this session, which is the
-      // safe direction; say so instead of implying the switch did nothing.
-      setActionError(
-        next
-          ? describeError(cause, "Memory could not be turned on because encrypted storage could not be saved.")
-          : "Memory is off for this session, but the change could not be saved. It may be on again after restart.",
-      );
-    } finally {
-      setToggling(false);
-    }
-  };
-
   const handleRetry = async () => {
     if (retrying) return;
     setRetrying(true);
@@ -525,23 +487,16 @@ export function MemorySettings() {
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-[21px] font-semibold tracking-tight text-white">Memory</h1>
+          <h1 className="text-[21px] font-semibold tracking-tight text-white">Manage saved memories</h1>
           <p className="mt-1 max-w-[70ch] text-[13px] leading-relaxed text-[var(--color-text-dim)]">
-            Durable facts Veyra carries between conversations. One switch covers automatic recall
-            and collection in every chat and agent run.
+            Durable facts Veyra carries between conversations. The Memory choice in Privacy &amp; data
+            decides whether facts are recalled or collected automatically; you can manage them here in
+            any mode.
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="text-[12.5px] text-[var(--color-text-dim)]">
-            {enabled ? "Memory on" : "Memory off"}
-          </span>
-          <Toggle
-            on={enabled}
-            onChange={(next) => void handleToggle(next)}
-            ariaLabel="Memory"
-            disabled={loading || toggling}
-          />
-        </div>
+        <span className="rounded-full border border-[var(--color-border)] px-3 py-1 text-[12px] text-[var(--color-text-dim)]">
+          {enabled ? "Memory on" : "Memory off"}
+        </span>
       </div>
 
       <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-5 py-4">
@@ -550,11 +505,9 @@ export function MemorySettings() {
             enabled ? "text-emerald-200/90" : "text-[var(--color-text-dim)]"
           }`}
         >
-          {toggling
-            ? "Saving the memory setting…"
-            : enabled
-              ? "On — personal facts and this project's facts are matched before each turn, and durable facts are extracted after a turn completes."
-              : "Off — no automatic recall and no automatic collection. Facts already saved stay encrypted on this device, and you can still add, edit, or remove them below."}
+          {enabled
+            ? "On — personal facts and this project's facts are matched before each turn. Automatic collection is set by the Memory choice in Privacy & data."
+            : "Off — no automatic recall and no automatic collection. Facts already saved stay encrypted on this device, and you can still add, edit, or remove them below."}
         </p>
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[var(--color-text-dim)]">
           <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5">
@@ -589,10 +542,11 @@ export function MemorySettings() {
           <div className="bg-[var(--color-panel)] px-3.5 py-3">
             <dt className="text-[12px] font-medium text-white">After a turn</dt>
             <dd className="mt-1 text-[11px] leading-relaxed text-[var(--color-text-dim)]">
-              Once a chat or agent turn completes, the same provider and model you used for that
-              turn distills durable facts in the background. With a cloud provider, that turn's user
-              message is sent to that provider to extract facts; with LM Studio it stays on your
-              machine. Reasoning traces and assistant output are not saved as memory.
+              When automatic collection is on, once a chat or agent turn completes the same provider
+              and model you used for that turn distills durable facts in the background. With a cloud
+              provider, that turn's user message is sent to that provider to extract facts; with LM
+              Studio it stays on your machine. Reasoning traces and assistant output are not saved as
+              memory.
             </dd>
           </div>
           <div className="bg-[var(--color-panel)] px-3.5 py-3">

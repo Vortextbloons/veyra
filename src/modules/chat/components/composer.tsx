@@ -6,6 +6,7 @@ import {
   Loader2,
   Plus,
   ArrowUp,
+  Settings2,
   SlidersHorizontal,
   Square,
   X,
@@ -216,6 +217,7 @@ export function Composer({
   const defaultReasoningLevel = useSettingsStore((s) => s.reasoningLevel);
   const reasoningLevelByModel = useSettingsStore((s) => s.reasoningLevelByModel);
   const setModelReasoningLevel = useSettingsStore((s) => s.setModelReasoningLevel);
+  const openSkillLibrary = useSettingsStore((s) => s.openSettings);
   const modelReasoning = useModelReasoning("pi");
   const reasoningLevels = modelReasoning.result?.levels ?? [];
   const preferredReasoningLevel = reasoningLevelByModel[modelReasoning.modelKey] ?? defaultReasoningLevel;
@@ -274,6 +276,13 @@ export function Composer({
     setSkillMenuQuery(null);
     setHighlightedSkillIndex(0);
     textareaRef.current?.focus();
+  };
+
+  /** Opens the library where Skills are created, imported, and edited. */
+  const manageSkills = () => {
+    setValue((current) => current.replace(/^\/[^\s]*/, "").trimStart());
+    setSkillMenuQuery(null);
+    openSkillLibrary("skills");
   };
 
   const removePendingSkill = (skill: SkillRecord) => {
@@ -611,7 +620,7 @@ export function Composer({
               {matchingSkills.length === 0 ? (
                 <p className="px-2 py-3 text-[11px] text-[var(--color-text-dim)]">
                   {availableSkills.length === 0
-                    ? "No Skills yet. Create one in Settings → Skills."
+                    ? "No Skills yet. Create one in the library."
                     : "No matching Skills."}
                 </p>
               ) : matchingSkills.map((skill, index) => (
@@ -637,6 +646,15 @@ export function Composer({
                   <span className="line-clamp-2 text-[10px] leading-snug text-[var(--color-text-dim)]">{skill.description || "Applies this Skill to one message"}</span>
                 </button>
               ))}
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={manageSkills}
+                className="mt-1 flex w-full items-center gap-2 rounded-lg border-t border-[var(--color-border)] px-2 py-2 text-left text-[11px] font-medium text-[var(--color-focus)] transition-colors hover:bg-white/5"
+              >
+                <Settings2 className="size-3.5 shrink-0" />
+                Manage skills
+              </button>
             </div>
           )}
           <textarea
@@ -696,7 +714,7 @@ export function Composer({
                 <div ref={optionsRef} className="relative">
                   <IconButton
                     aria-label="Chat options"
-                    title="Chat settings"
+                    title="This chat"
                     onClick={() => setOptionsOpen((open) => !open)}
                   >
                     <SlidersHorizontal className="size-3.5" />
@@ -705,7 +723,6 @@ export function Composer({
                     open={optionsOpen}
                     onClose={() => setOptionsOpen(false)}
                     sessionId={conversationId}
-                    bashWorkspaceAvailable={!projectId || Boolean(projects.find((item) => item.id === projectId)?.settings.agentProjectPath)}
                     streaming={busy}
                     webSearchEnabled={webSearchEnabled}
                     onWebSearchChange={onWebSearchChange}
