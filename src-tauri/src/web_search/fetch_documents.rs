@@ -140,7 +140,6 @@ fn finish_document(
         error_reason: None,
         source_type: Some(kind.source_type().into()),
         extraction_method: Some(kind.extraction_method().into()),
-        via_wayback: None,
         char_count: None,
     }
 }

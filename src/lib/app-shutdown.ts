@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { aiScheduler } from "@/lib/ai-scheduler";
-import { flushConversationSave, saveConversationSnapshot, terminateDecryptWorker, terminateEncryptWorker } from "@/lib/conversation-storage";
+import { flushConversationSave, saveConversationIndex, terminateDecryptWorker, terminateEncryptWorker } from "@/lib/conversation-storage";
 import { unloadAllProviderModels } from "@/lib/providers";
 import { useProviderStore } from "@/stores/provider-store";
 import { invokeStopSearchEngine } from "@/modules/web-search/tauri-commands";
@@ -127,7 +127,7 @@ async function persistConversations(): Promise<void> {
   flushPiConversations();
   await lockAllProjectsAndConceal("quit");
   const { conversations } = useChatStore.getState();
-  void saveConversationSnapshot(conversations);
+  void saveConversationIndex(conversations);
   await flushConversationSave();
 }
 

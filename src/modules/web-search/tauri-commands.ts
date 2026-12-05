@@ -92,7 +92,6 @@ export async function invokeFetchAndExtractPages(
   maxCharsPerSource: number,
   options?: {
     advancedSearchBundleEnabled?: boolean;
-    waybackFallbackEnabled?: boolean;
     batchGraceSecs?: number;
     maxAttempts?: number;
     bypassCache?: boolean;
@@ -107,7 +106,6 @@ export async function invokeFetchAndExtractPages(
     cacheDir,
     bypassCache: options?.bypassCache ?? false,
     advancedSearchBundleEnabled: options?.advancedSearchBundleEnabled ?? null,
-    waybackFallbackEnabled: options?.waybackFallbackEnabled ?? null,
     ...(options?.batchGraceSecs != null ? { batchGraceSecs: options.batchGraceSecs } : {}),
     ...(options?.maxAttempts != null ? { maxAttempts: options.maxAttempts } : {}),
   };

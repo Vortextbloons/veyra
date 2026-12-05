@@ -1,13 +1,14 @@
 import { StartupScreen } from "@/app/components/startup-screen";
 import { refreshPiModelCatalog } from "@/lib/reasoning-capabilities";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { TitleBar } from "@/app/components/title-bar";
 import { PrimarySidebar } from "@/app/components/primary-sidebar";
 import { RecentChats } from "@/components/recent-chats";
 import { ChatPanel } from "@/app/components/chat-panel";
 import { aiScheduler } from "@/lib/ai-scheduler";
 import type { ContextStats, RecentChatsItem } from "@/modules/chat/chat-types";
-import { isChatModeNav } from "@/modules/chat/chat-types";
+import { DialogSurface } from "@/components/dialog-surface";
 import { ShutdownOverlay } from "@/app/components/shutdown-overlay";
 import { registerAppShutdownHandler } from "@/lib/app-shutdown";
 import {
@@ -63,7 +64,7 @@ function App() {
   const webSearchAvailability = useIsFeatureAvailable("webSearch");
   const startProbeListener = useConnectivityStore((state) => state.startProbeListener);
 
-  const isChatMode = isChatModeNav(activeNav);
+  const closeSettings = useCallback(() => setActiveNav("chat"), [setActiveNav]);
 
   // ── Startup / hydration ──────────────────────────────────────────────────
 
@@ -216,6 +217,29 @@ function App() {
     useAgentStore.getState().clearSessions();
   }, [pipelineHandleNewChat, deleteAllConversations]);
 
+  const openConversation = useCallback(
+    async (id: string) => {
+      setActiveConversationId(id);
+      setActiveNav("chat");
+      const existingSession = useAgentStore
+        .getState()
+        .sessions.find((session) => session.id === id || session.sourceConversationId === id);
+      if (existingSession) {
+        agent.handleAgentSessionSelect(existingSession.id);
+        return;
+      }
+      const conversation = await useChatStore.getState().loadConversation(id);
+      if (!conversation) return;
+      const projectPath =
+        conversation.agentSession?.projectPath ??
+        useProjectStore.getState().projects.find((project) => project.id === conversation.projectId)
+          ?.settings.agentProjectPath ??
+        "";
+      useAgentStore.getState().importConversation(conversation, projectPath);
+    },
+    [agent, setActiveConversationId, setActiveNav],
+  );
+
   // ── Render ───────────────────────────────────────────────────────────────
 
   return (
@@ -234,11 +258,7 @@ function App() {
           onNewChat={handleNewChat}
         >
           <ProjectSidebar onOpenChat={(id) => {
-            const conversation = useChatStore.getState().conversations.find((item) => item.id === id);
-            if (!conversation) return;
-            useAgentStore.getState().importConversation(conversation, conversation.agentSession?.projectPath ?? "");
-            setActiveConversationId(id);
-            setActiveNav("chat");
+            void openConversation(id);
           }} onNewProjectChat={(id, workspacePath) => {
             const project = useProjectStore.getState().projects.find((item) => item.id === id);
             pipelineHandleNewChat();
@@ -252,13 +272,12 @@ function App() {
             chats={recentChats}
             activeId={agent.activeAgentSessionId ? `pi:${agent.activeAgentSessionId}` : undefined}
             onSelect={(id) => {
-              if (id.startsWith("pi:")) agent.handleAgentSessionSelect(id.slice(3));
-              else {
-                const conversation = conversations.find((item) => item.id === id);
-                if (conversation) useAgentStore.getState().importConversation(conversation, useProjectStore.getState().projects.find((project) => project.id === conversation.projectId)?.settings.agentProjectPath ?? "");
-                setActiveConversationId(id);
+              if (id.startsWith("pi:")) {
+                agent.handleAgentSessionSelect(id.slice(3));
+                setActiveNav("chat");
+              } else {
+                void openConversation(id);
               }
-              setActiveNav("chat");
             }}
             onRename={(id, title) => useAgentStore.getState().renameChat(id.startsWith("pi:") ? id.slice(3) : id, title)}
             onDelete={(id) => {
@@ -271,16 +290,10 @@ function App() {
             onDeleteAll={handleDeleteAllChats}
             collapsed={recentChatsCollapsed}
             onCollapsedChange={setRecentChatsCollapsed}
-            hidden={!isChatMode}
           />
         </PrimarySidebar>
-        <div className={`flex min-w-0 flex-1 basis-0 ${isChatMode ? "hidden" : ""}`}>
-          <Suspense fallback={null}>
-            {activeNav === "settings" && <SettingsPage />}
-          </Suspense>
-        </div>
-        {isChatMode && hydrationState === "loading" && <StartupScreen status="Loading your conversations..." />}
-        {isChatMode && hydrationState === "ready" && (
+        {hydrationState === "loading" && <StartupScreen status="Loading your conversations..." />}
+        {hydrationState === "ready" && (
           <ChatPanel
             onSend={pipelineHandleSend}
             providers={pipelineRest.providers}
@@ -324,6 +337,21 @@ function App() {
           />
         )}
       </div>
+      {activeNav === "settings" &&
+        createPortal(
+          <DialogSurface
+            open
+            onClose={closeSettings}
+            overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-[var(--color-bg)]/70 p-4 backdrop-blur-md"
+            panelClassName="relative flex h-[min(820px,90vh)] w-[min(1180px,94vw)] flex-col overflow-hidden rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-bg)] shadow-2xl"
+            ariaLabel="Settings"
+          >
+            <Suspense fallback={null}>
+              <SettingsPage onClose={closeSettings} />
+            </Suspense>
+          </DialogSurface>,
+          document.body,
+        )}
     </div>
   );
 }

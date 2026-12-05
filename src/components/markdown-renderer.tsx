@@ -6,7 +6,6 @@ import "katex/dist/katex.min.css";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { MARKDOWN_COMPONENTS } from "@/components/markdown-components";
-import { cn } from "@/lib/utils";
 
 interface MarkdownRendererProps {
   children: string;
@@ -20,7 +19,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   deferHighlight = false,
 }: MarkdownRendererProps) {
   return (
-    <div className={cn("markdown-rendered", className)}>
+    <div className={className ? `markdown-rendered ${className}` : "markdown-rendered"}>
       <Markdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={deferHighlight ? [] : [rehypeHighlight, rehypeKatex]}

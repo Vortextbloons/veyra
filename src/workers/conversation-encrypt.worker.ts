@@ -4,30 +4,25 @@ import {
   importConversationKey,
 } from "@/lib/conversation-crypto";
 
-type Conversation = {
-  id: string;
-  title: string;
-  messages: unknown[];
-  createdAt: number;
-  updatedAt: number;
-};
-
 type EncryptRequest = {
-  conversations: Conversation[];
+  requestId?: number;
+  conversations: unknown;
   keyBytes: ArrayBuffer;
   revision: number;
 };
 
 self.onmessage = async (event: MessageEvent<EncryptRequest>) => {
+  const { requestId, conversations, keyBytes, revision } = event.data;
   try {
-    const { conversations, keyBytes, revision } = event.data;
     const key = await importConversationKey(keyBytes, ["encrypt"]);
     self.postMessage({
+      requestId,
       ok: true,
       snapshot: await encryptConversationsPayload(conversations, key, revision),
     });
   } catch (error) {
     self.postMessage({
+      requestId,
       ok: false,
       error: error instanceof Error ? error.message : "encrypt failed",
     });

@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
     advancedSearchBundleEnabled: true,
     bundleArxivSearch: true,
     bundleWikipediaSearch: true,
-    bundleWaybackFallback: true,
   },
 }));
 
@@ -49,38 +48,27 @@ describe("chat search reading budget", () => {
     mocks.fetch.mockResolvedValue([]);
   });
 
-  it("keeps eight results while reading only three pages with a shorter timeout and no archive recovery", async () => {
-    const bundle = await runSearch("latest browser releases", { workflow: "chat", request: { query: "latest browser releases", intent: "news" } });
+  it("keeps eight results while reading only three pages with a shorter timeout", async () => {
+    const bundle = await runSearch("latest browser releases", { request: { query: "latest browser releases", intent: "news" } });
     expect(bundle.sources).toHaveLength(8);
     expect(mocks.fetch).toHaveBeenCalledWith(
       ["https://example.com/0", "https://example.com/1", "https://example.com/2"],
-      3, 4, 8000, { advancedSearchBundleEnabled: true, waybackFallbackEnabled: false, batchGraceSecs: 1, maxAttempts: 1 },
+      3, 4, 8000, { advancedSearchBundleEnabled: true, batchGraceSecs: 1, maxAttempts: 1 },
     );
     expect(mocks.arxiv).not.toHaveBeenCalled();
     expect(mocks.wikipedia).not.toHaveBeenCalled();
   });
 
   it("uses ArXiv for academic chat searches", async () => {
-    await runSearch("transformer papers", { workflow: "chat", request: { query: "transformer papers", intent: "academic" } });
+    await runSearch("transformer papers", { request: { query: "transformer papers", intent: "academic" } });
     expect(mocks.arxiv).toHaveBeenCalledOnce();
     expect(mocks.wikipedia).not.toHaveBeenCalled();
   });
 
   it("uses Wikipedia for background explanations", async () => {
-    await runSearch("explain plate tectonics", { workflow: "chat" });
+    await runSearch("explain plate tectonics");
     expect(mocks.wikipedia).toHaveBeenCalledOnce();
     expect(mocks.arxiv).not.toHaveBeenCalled();
-  });
-
-  it("uses full-quality budgets and archive recovery outside chat", async () => {
-    await runSearch("plate tectonics");
-    expect(mocks.arxiv).toHaveBeenCalledOnce();
-    expect(mocks.wikipedia).toHaveBeenCalledOnce();
-    expect(mocks.fetch).toHaveBeenCalledWith(
-      expect.any(Array), 5, 8, 8000,
-      { advancedSearchBundleEnabled: true, waybackFallbackEnabled: true },
-    );
-    expect(mocks.fetch.mock.calls[0][0]).toHaveLength(5);
   });
 
   it("honors smaller configured budgets", async () => {
@@ -88,7 +76,7 @@ describe("chat search reading budget", () => {
     try {
       mocks.settings.webSearchFetchCount = 2;
       mocks.settings.webSearchPerPageTimeoutSecs = 2;
-      await runSearch("browser releases", { workflow: "chat" });
+      await runSearch("browser releases");
       expect(mocks.fetch.mock.calls[0][0]).toHaveLength(2);
       expect(mocks.fetch.mock.calls[0][2]).toBe(2);
     } finally {

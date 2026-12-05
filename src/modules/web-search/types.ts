@@ -45,7 +45,6 @@ export type FetchedPageSummary = {
   error_reason: string | null;
   source_type?: string | null;
   extraction_method?: string | null;
-  via_wayback?: boolean | null;
   char_count?: number | null;
 };
 
@@ -54,7 +53,6 @@ export type SourceFetch = {
   status: FetchStatus | string;
   error_reason?: string;
   extraction_method?: string;
-  via_wayback?: boolean;
   char_count?: number;
   source_type?: string;
 };

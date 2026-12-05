@@ -102,11 +102,11 @@ export const useUpdateStore = create<UpdateStore>((set, get) => ({
       await aiScheduler.shutdown();
       const { flushPiConversations } = await import("@/modules/agents/pi-conversation-storage");
       const { useChatStore } = await import("@/stores/chat-store");
-      const { saveConversationSnapshot, flushConversationSave } = await import("@/lib/conversation-storage");
+      const { saveConversationIndex, flushConversationSave } = await import("@/lib/conversation-storage");
       const { lockAllProjectsAndConceal } = await import("@/modules/projects/locked-project-controller");
       flushPiConversations();
       await lockAllProjectsAndConceal("restart");
-      await saveConversationSnapshot(useChatStore.getState().conversations);
+      await saveConversationIndex(useChatStore.getState().conversations);
       await flushConversationSave();
       await installAppUpdate();
     } catch (error) {

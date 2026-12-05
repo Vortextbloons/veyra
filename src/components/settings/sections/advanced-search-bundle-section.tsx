@@ -39,8 +39,6 @@ function SourceToggle({
 interface AdvancedSearchBundleSectionProps {
   advancedSearchBundleEnabled: boolean;
   setAdvancedSearchBundleEnabled: (v: boolean) => void;
-  bundleWaybackFallback: boolean;
-  setBundleWaybackFallback: (v: boolean) => void;
   bundleArxivSearch: boolean;
   setBundleArxivSearch: (v: boolean) => void;
   bundleWikipediaSearch: boolean;
@@ -50,8 +48,6 @@ interface AdvancedSearchBundleSectionProps {
 export function AdvancedSearchBundleSection({
   advancedSearchBundleEnabled,
   setAdvancedSearchBundleEnabled,
-  bundleWaybackFallback,
-  setBundleWaybackFallback,
   bundleArxivSearch,
   setBundleArxivSearch,
   bundleWikipediaSearch,
@@ -60,7 +56,7 @@ export function AdvancedSearchBundleSection({
   return (
     <SettingsPanel
       title="Sources and extraction"
-      description="Dedicated handlers for document types that plain page parsing reads badly, plus recovery and direct sources."
+      description="Dedicated handlers for document types that plain page parsing reads badly, plus direct sources."
     >
       <SettingsCard>
         <SettingsRows>
@@ -120,12 +116,6 @@ export function AdvancedSearchBundleSection({
                 on
                 onChange={noopToggle}
                 locked
-              />
-              <SourceToggle
-                label="Wayback Machine fallback"
-                description="Tries an Internet Archive copy when a page fails to load."
-                on={bundleWaybackFallback}
-                onChange={setBundleWaybackFallback}
               />
               <SourceToggle
                 label="ArXiv papers"

@@ -1,6 +1,5 @@
 use crate::web_search::fetch_types::MIN_CONTENT_CHARS;
 use htmd::convert as htmd_convert;
-use readability::extractor::extract as readability_extract;
 use scraper::{Html, Selector};
 
 /// Minimal HTML entity decoder for the few common entities YouTube's caption
@@ -63,40 +62,53 @@ pub(crate) fn strip_html_to_text(html: &str) -> String {
 
 pub(crate) fn extract_text_from_html_body(
     html: &str,
-    parsed: &url::Url,
+    _parsed: &url::Url,
 ) -> Result<(String, Option<String>), &'static str> {
-    let body = html.to_string();
-    match readability_extract(&mut body.as_bytes(), parsed) {
-        Ok(p) if p.content.trim().len() >= MIN_CONTENT_CHARS => {
-            let content = htmd_convert(&p.content).unwrap_or(p.content);
-            return Ok((content, Some(p.title)));
+    let document = Html::parse_document(html);
+    let title = Selector::parse("title")
+        .ok()
+        .and_then(|sel| document.select(&sel).next())
+        .map(|el| compact_whitespace(&el.text().collect::<String>()))
+        .filter(|t| !t.is_empty());
+
+    if let Ok(main_sel) = Selector::parse("article, main") {
+        if let Some(main_el) = document.select(&main_sel).next() {
+            if let Ok(md) = htmd_convert(&main_el.html()) {
+                let trimmed = md.trim();
+                if trimmed.len() >= MIN_CONTENT_CHARS {
+                    return Ok((trimmed.to_string(), title));
+                }
+            }
         }
-        Ok(_) | Err(_) => {}
     }
 
-    let fallback = extract_paragraphs_fallback(html);
+    let fallback = extract_paragraphs_from_document(&document);
     if fallback.trim().len() >= MIN_CONTENT_CHARS {
-        return Ok((fallback, None));
+        return Ok((fallback, title));
     }
 
     let regex = extract_paragraphs_regex(html);
     if regex.trim().len() >= MIN_CONTENT_CHARS {
-        return Ok((regex, None));
+        return Ok((regex, title));
     }
 
-    let plain = strip_html_to_text(html);
+    let plain = document
+        .root_element()
+        .text()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     if plain.len() >= MIN_CONTENT_CHARS {
-        return Ok((plain, None));
+        return Ok((plain, title));
     }
 
     Err("too_little")
 }
 
-/// Fallback extraction using scraper (html5ever) when readability fails or
-/// returns too little content. Pulls text from paragraphs, list items,
-/// headings, and blockquotes, joined with double newlines.
-fn extract_paragraphs_fallback(html: &str) -> String {
-    let document = Html::parse_document(html);
+/// Extracts text from paragraphs, list items, headings, and blockquotes in a
+/// parsed `scraper::Html` document, joined with double newlines.
+fn extract_paragraphs_from_document(document: &Html) -> String {
     let sel = Selector::parse(
         "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, article, section, td, dt, dd, figcaption",
     )
@@ -181,4 +193,51 @@ pub(crate) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_title_and_article_markdown() {
+        let html = r#"
+            <html>
+              <head><title>  Example   Article </title></head>
+              <body>
+                <nav>Skip navigation links</nav>
+                <article>
+                  <h1>Main Heading</h1>
+                  <p>This is a sufficiently long paragraph describing an interesting technical topic in detail so that it exceeds the minimum content threshold easily.</p>
+                  <p>Here is a second paragraph with even more substantive information to verify that article extraction preserves structure and text.</p>
+                </article>
+              </body>
+            </html>
+        "#;
+        let url = url::Url::parse("https://example.com/post").unwrap();
+        let (content, title) = extract_text_from_html_body(html, &url).unwrap();
+        assert_eq!(title.as_deref(), Some("Example Article"));
+        assert!(content.contains("Main Heading"));
+        assert!(content.contains("interesting technical topic"));
+    }
+
+    #[test]
+    fn falls_back_to_paragraphs_without_article_tag() {
+        let html = r#"
+            <html>
+              <head><title>Plain Page</title></head>
+              <body>
+                <div>
+                  <p>First paragraph with enough content to pass the minimum length filter for paragraph extraction in scraper fallback mode.</p>
+                  <p>Second paragraph continuing the explanation so that total extracted characters surpass two hundred characters comfortably.</p>
+                </div>
+              </body>
+            </html>
+        "#;
+        let url = url::Url::parse("https://example.com/plain").unwrap();
+        let (content, title) = extract_text_from_html_body(html, &url).unwrap();
+        assert_eq!(title.as_deref(), Some("Plain Page"));
+        assert!(content.contains("First paragraph"));
+        assert!(content.contains("Second paragraph"));
+    }
 }

@@ -28,8 +28,6 @@ export function useWebSearchSettings() {
   const setWebSearchFetchMaxCharsPerSource = useSettingsStore((s) => s.setWebSearchFetchMaxCharsPerSource);
   const advancedSearchBundleEnabled = useSettingsStore((s) => s.advancedSearchBundleEnabled);
   const setAdvancedSearchBundleEnabled = useSettingsStore((s) => s.setAdvancedSearchBundleEnabled);
-  const bundleWaybackFallback = useSettingsStore((s) => s.bundleWaybackFallback);
-  const setBundleWaybackFallback = useSettingsStore((s) => s.setBundleWaybackFallback);
   const bundleArxivSearch = useSettingsStore((s) => s.bundleArxivSearch);
   const setBundleArxivSearch = useSettingsStore((s) => s.setBundleArxivSearch);
   const bundleWikipediaSearch = useSettingsStore((s) => s.bundleWikipediaSearch);
@@ -132,8 +130,6 @@ export function useWebSearchSettings() {
     setWebSearchFetchMaxCharsPerSource,
     advancedSearchBundleEnabled,
     setAdvancedSearchBundleEnabled,
-    bundleWaybackFallback,
-    setBundleWaybackFallback,
     bundleArxivSearch,
     setBundleArxivSearch,
     bundleWikipediaSearch,

@@ -202,7 +202,6 @@ pub(crate) async fn handle_qwen_ai_blog(
                 error_reason: None,
                 source_type: Some("webpage".into()),
                 extraction_method: Some("qwen_api".into()),
-                via_wayback: None,
                 char_count: None,
             };
         }
@@ -278,7 +277,6 @@ pub(crate) async fn handle_qwen_ai_blog(
         error_reason: None,
         source_type: Some("webpage".into()),
         extraction_method: Some("qwen_api".into()),
-        via_wayback: None,
         char_count: None,
     }
 }

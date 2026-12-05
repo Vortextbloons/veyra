@@ -116,7 +116,6 @@ pub(crate) fn transient_error_page(url: &str, status: &str, reason: &str) -> Fet
         error_reason: Some(reason.to_string()),
         source_type: None,
         extraction_method: None,
-        via_wayback: None,
         char_count: None,
     }
 }

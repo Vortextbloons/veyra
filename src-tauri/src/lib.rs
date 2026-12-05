@@ -47,6 +47,11 @@ mod web_search;
 const CONVERSATIONS_FILE: &str = "conversations.json";
 const CONVERSATIONS_BACKUP_FILE: &str = "conversations.json.bak";
 const CONVERSATIONS_TEMP_FILE: &str = "conversations.json.tmp";
+const CONVERSATIONS_DIR: &str = "conversations";
+const CONVERSATION_INDEX_FILE: &str = "index.json";
+const CONVERSATION_INDEX_BACKUP_FILE: &str = "index.json.bak";
+const CONVERSATION_INDEX_TEMP_FILE: &str = "index.json.tmp";
+const CONVERSATION_ITEMS_DIR: &str = "items";
 const CONVERSATION_KEY_FILE: &str = "conversation.key";
 const MAX_CONVERSATIONS_JSON_BYTES: usize = 50 * 1024 * 1024;
 const MEMORY_FILE: &str = "memory.json";
@@ -121,34 +126,93 @@ fn validate_conversation_key(key: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn write_conversation_snapshot_files(dir: &std::path::Path, contents: &str) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    let primary = dir.join(CONVERSATIONS_FILE);
-    let backup = dir.join(CONVERSATIONS_BACKUP_FILE);
-    let temporary = dir.join(CONVERSATIONS_TEMP_FILE);
+fn write_atomic_snapshot_files(
+    primary: &std::path::Path,
+    backup: &std::path::Path,
+    temporary: &std::path::Path,
+    contents: &str,
+) -> Result<(), String> {
+    if let Some(parent) = primary.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
 
-    let mut file = fs::File::create(&temporary).map_err(|error| error.to_string())?;
+    let mut file = fs::File::create(temporary).map_err(|error| error.to_string())?;
     file.write_all(contents.as_bytes())
         .map_err(|error| error.to_string())?;
     file.sync_all().map_err(|error| error.to_string())?;
     drop(file);
 
     if backup.exists() {
-        fs::remove_file(&backup).map_err(|error| error.to_string())?;
+        fs::remove_file(backup).map_err(|error| error.to_string())?;
     }
     if primary.exists() {
-        fs::rename(&primary, &backup).map_err(|error| error.to_string())?;
+        fs::rename(primary, backup).map_err(|error| error.to_string())?;
     }
 
-    if let Err(error) = fs::rename(&temporary, &primary) {
+    if let Err(error) = fs::rename(temporary, primary) {
         if !primary.exists() && backup.exists() {
-            let _ = fs::rename(&backup, &primary);
+            let _ = fs::rename(backup, primary);
         }
-        let _ = fs::remove_file(&temporary);
+        let _ = fs::remove_file(temporary);
         return Err(error.to_string());
     }
 
     Ok(())
+}
+
+fn write_conversation_snapshot_files(dir: &std::path::Path, contents: &str) -> Result<(), String> {
+    write_atomic_snapshot_files(
+        &dir.join(CONVERSATIONS_FILE),
+        &dir.join(CONVERSATIONS_BACKUP_FILE),
+        &dir.join(CONVERSATIONS_TEMP_FILE),
+        contents,
+    )
+}
+
+fn validate_conversation_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > 128 {
+        return Err("Invalid conversation id".into());
+    }
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("Conversation id contains invalid characters".into());
+    }
+    Ok(())
+}
+
+fn validate_snapshot_json(payload: &str) -> Result<(), String> {
+    if payload.len() > MAX_CONVERSATIONS_JSON_BYTES {
+        return Err(format!(
+            "conversations payload exceeds {} MB limit",
+            MAX_CONVERSATIONS_JSON_BYTES / (1024 * 1024)
+        ));
+    }
+    serde_json::from_str::<serde_json::Value>(payload).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn conversation_index_paths(dir: &std::path::Path) -> (PathBuf, PathBuf, PathBuf) {
+    let base = dir.join(CONVERSATIONS_DIR);
+    (
+        base.join(CONVERSATION_INDEX_FILE),
+        base.join(CONVERSATION_INDEX_BACKUP_FILE),
+        base.join(CONVERSATION_INDEX_TEMP_FILE),
+    )
+}
+
+fn conversation_item_paths(
+    dir: &std::path::Path,
+    id: &str,
+) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    validate_conversation_id(id)?;
+    let items_dir = dir.join(CONVERSATIONS_DIR).join(CONVERSATION_ITEMS_DIR);
+    Ok((
+        items_dir.join(format!("{id}.json")),
+        items_dir.join(format!("{id}.json.bak")),
+        items_dir.join(format!("{id}.json.tmp")),
+    ))
 }
 
 #[tauri::command]
@@ -263,6 +327,127 @@ fn load_conversation_snapshots(
         primary_error,
         backup_error,
     })
+}
+
+#[tauri::command]
+fn load_conversation_index(
+    app: tauri::AppHandle,
+) -> Result<ConversationSnapshotCandidates, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let (primary_path, backup_path, _) = conversation_index_paths(&dir);
+    let (primary, primary_error) = read_optional_file(&primary_path);
+    let (backup, backup_error) = read_optional_file(&backup_path);
+    Ok(ConversationSnapshotCandidates {
+        primary,
+        backup,
+        primary_error,
+        backup_error,
+    })
+}
+
+#[tauri::command]
+fn save_conversation_index(app: tauri::AppHandle, index_json: String) -> Result<(), String> {
+    validate_snapshot_json(&index_json)?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let (primary, backup, temporary) = conversation_index_paths(&dir);
+    write_atomic_snapshot_files(&primary, &backup, &temporary, &index_json)
+}
+
+#[tauri::command]
+fn load_conversation_item(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<ConversationSnapshotCandidates, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let (primary_path, backup_path, _) = conversation_item_paths(&dir, &id)?;
+    let (primary, primary_error) = read_optional_file(&primary_path);
+    let (backup, backup_error) = read_optional_file(&backup_path);
+    Ok(ConversationSnapshotCandidates {
+        primary,
+        backup,
+        primary_error,
+        backup_error,
+    })
+}
+
+#[tauri::command]
+fn save_conversation_item(
+    app: tauri::AppHandle,
+    id: String,
+    item_json: String,
+) -> Result<(), String> {
+    validate_snapshot_json(&item_json)?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let (primary, backup, temporary) = conversation_item_paths(&dir, &id)?;
+    write_atomic_snapshot_files(&primary, &backup, &temporary, &item_json)
+}
+
+#[tauri::command]
+fn delete_conversation_item(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let (primary, backup, temporary) = conversation_item_paths(&dir, &id)?;
+    for path in [primary, backup, temporary] {
+        if path.exists() {
+            fs::remove_file(&path).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_conversation_items(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let items_dir = dir.join(CONVERSATIONS_DIR).join(CONVERSATION_ITEMS_DIR);
+    if items_dir.exists() {
+        for entry in fs::read_dir(&items_dir).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = entry.path();
+            if path.is_file() {
+                fs::remove_file(&path).map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn mark_legacy_conversations_imported(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    for (from_name, to_name) in [
+        (CONVERSATIONS_FILE, "conversations.json.migrated"),
+        (CONVERSATIONS_BACKUP_FILE, "conversations.json.bak.migrated"),
+    ] {
+        let from = dir.join(from_name);
+        let to = dir.join(to_name);
+        if from.exists() {
+            if to.exists() {
+                let _ = fs::remove_file(&to);
+            }
+            fs::rename(&from, &to).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn write_memory_snapshot_files(
@@ -558,6 +743,13 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             save_conversations,
             load_conversation_snapshots,
+            load_conversation_index,
+            save_conversation_index,
+            load_conversation_item,
+            save_conversation_item,
+            delete_conversation_item,
+            clear_conversation_items,
+            mark_legacy_conversations_imported,
             load_or_create_conversation_key,
             save_memory_snapshot,
             load_memory_snapshots,
@@ -596,7 +788,6 @@ pub fn run() {
             projects::commands::update_project,
             projects::commands::list_projects,
             projects::commands::delete_project,
-            projects::commands::export_project_manifest,
             projects::vault_commands::get_project_vault_status,
             projects::vault_commands::list_unlocked_project_vaults,
             projects::vault_commands::enable_project_lock,
@@ -608,9 +799,6 @@ pub fn run() {
             projects::vault_commands::delete_vault_record,
             projects::vault_commands::list_vault_records,
             projects::vault_commands::change_project_password,
-            projects::vault_commands::write_vault_blob,
-            projects::vault_commands::read_vault_blob,
-            projects::vault_commands::delete_vault_blob,
             projects::vault_commands::delete_locked_project,
             projects::vault_commands::export_locked_project,
             file_extraction::commands::extract_file_text,

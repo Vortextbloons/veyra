@@ -2,7 +2,7 @@ import { useChatStore } from "@/stores/chat-store";
 import { useAgentStore } from "@/modules/agents/agent-store";
 import { useMemoryStore } from "@/modules/memory/memory-store";
 import { aiScheduler } from "@/lib/ai-scheduler";
-import { saveConversationSnapshot, flushConversationSave } from "@/lib/conversation-storage";
+import { saveConversationIndex, flushConversationSave } from "@/lib/conversation-storage";
 import { useVaultSessionStore } from "@/modules/projects/vault-session-store";
 import {
   flushLockedConversationSaves,
@@ -57,7 +57,7 @@ function notifyLocked(projectId: string, reason: LockReason): void {
 const inFlightLocks = new Map<string, Promise<void>>();
 
 function projectConversations(projectId: string): Conversation[] {
-  return useChatStore.getState().conversations.filter(
+  return Object.values(useChatStore.getState().loadedConversations).filter(
     (conversation) => conversation.projectId === projectId,
   );
 }
@@ -123,13 +123,22 @@ async function persistBeforeLock(projectId: string): Promise<void> {
 function clearProjectFromFrontend(projectId: string): void {
   const chat = useChatStore.getState();
   const remaining = chat.conversations.filter(
-    (conversation) => conversation.projectId !== projectId,
+    (entry) => entry.projectId !== projectId,
   );
   const activeRemoved = remaining.length !== chat.conversations.length
-    && !remaining.some((conversation) => conversation.id === chat.activeConversationId);
-  if (remaining.length !== chat.conversations.length) {
+    && !remaining.some((entry) => entry.id === chat.activeConversationId);
+  const nextLoaded = { ...chat.loadedConversations };
+  let loadedChanged = false;
+  for (const [id, conv] of Object.entries(nextLoaded)) {
+    if (conv.projectId === projectId) {
+      delete nextLoaded[id];
+      loadedChanged = true;
+    }
+  }
+  if (remaining.length !== chat.conversations.length || loadedChanged) {
     useChatStore.setState({
       conversations: remaining,
+      loadedConversations: nextLoaded,
       activeConversationId: activeRemoved ? remaining[0]?.id ?? null : chat.activeConversationId,
     });
   }
@@ -194,9 +203,9 @@ export async function lockProjectAndConceal(
     try {
       await sessionStore.lock(projectId);
     } finally {
-      // Rewrite the shared snapshot without the project's conversations so the
-      // removed content does not linger in `conversations.enc`.
-      void saveConversationSnapshot(useChatStore.getState().conversations);
+      // Rewrite the shared index without the project's conversations so the
+      // removed content does not linger in `conversations/index.json`.
+      void saveConversationIndex(useChatStore.getState().conversations);
       await flushConversationSave();
       notifyLocked(projectId, reason);
     }

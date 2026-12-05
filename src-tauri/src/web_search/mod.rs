@@ -8,5 +8,4 @@ pub mod fetch_qwen;
 pub mod fetch_security;
 pub mod fetch_types;
 pub mod fetch_utils;
-pub mod fetch_wayback;
 pub mod fetch_youtube;

@@ -59,7 +59,8 @@ const DEFAULT_STATE: SettingsStoreState = {
 
 function partializeSettings(state: SettingsStore): SettingsStoreState {
   return {
-    activeNav: state.activeNav,
+    // Settings is an overlay, never a landing screen. Don't persist it open.
+    activeNav: "chat",
     recentChatsCollapsed: state.recentChatsCollapsed,
     favoriteModels: state.favoriteModels,
     defaultTemperature: state.defaultTemperature,
@@ -85,7 +86,6 @@ function partializeSettings(state: SettingsStore): SettingsStoreState {
     webSearchFetchMaxCharsPerSource: state.webSearchFetchMaxCharsPerSource,
     webSearchSpeedPreset: state.webSearchSpeedPreset,
     advancedSearchBundleEnabled: state.advancedSearchBundleEnabled,
-    bundleWaybackFallback: state.bundleWaybackFallback,
     bundleArxivSearch: state.bundleArxivSearch,
     bundleWikipediaSearch: state.bundleWikipediaSearch,
     interactiveAnswersEnabled: state.interactiveAnswersEnabled,
@@ -136,8 +136,9 @@ export const useSettingsStore = create<SettingsStore>()(
         if (parsed.defaultMaxTokens === 0) migrated.defaultMaxTokens = 32768;
         if (parsed.defaultReservedOutputTokens === 1024) migrated.defaultReservedOutputTokens = 8192;
         if (parsed.defaultContextLength === 8192) migrated.defaultContextLength = 0;
-        if (parsed.activeNav === "characters") migrated.activeNav = "chat";
-        if (parsed.activeNav === "research") migrated.activeNav = "chat";
+        // Neutralize any previously persisted nav (including "settings") so the
+        // app always lands on chat after a restart.
+        migrated.activeNav = "chat";
         if (
           parsed.webSearchEnabled !== undefined &&
           parsed.defaultWebSearchEnabled === undefined

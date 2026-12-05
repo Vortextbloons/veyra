@@ -17,13 +17,12 @@ use crate::web_search::fetch_utils::{
     is_office_content_type, is_zip_archive, make_error_page, run_blocking_extraction,
     transient_error_page, truncate_at_sentence_boundary,
 };
-use crate::web_search::fetch_wayback::try_wayback_fallback;
 use crate::web_search::fetch_youtube::{handle_youtube, is_youtube_url};
 
 const FETCH_MAX_ATTEMPTS: u32 = 2;
 const FETCH_MAX_REDIRECTS: usize = 5;
 /// Extra wall-clock allowance on top of the per-page timeout before the whole
-/// batch gives up on a page (covers redirect hops and Wayback recovery).
+/// batch gives up on a page (covers redirect hops).
 const FETCH_BUDGET_GRACE_SECS: u64 = 4;
 
 fn validate_cache_dir(cache_dir: &std::path::Path, app: &tauri::AppHandle) -> Result<(), String> {
@@ -178,19 +177,6 @@ async fn fetch_following_redirects(
     ))
 }
 
-/// Wayback recovery, only when enabled and when enough budget remains to be useful.
-async fn recover_with_wayback(req: &FetchRequest) -> Option<FetchedPage> {
-    if !req.wayback_fallback_enabled {
-        return None;
-    }
-    if let Some(remaining) = remaining_budget(req.deadline) {
-        if remaining < Duration::from_millis(1_200) {
-            return None;
-        }
-    }
-    try_wayback_fallback(&req.url, req.max_chars, &req.cache_dir).await
-}
-
 async fn fetch_one(req: FetchRequest) -> FetchedPage {
     let url = req.url.clone();
     let max_chars = req.max_chars;
@@ -221,7 +207,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                 error_reason: None,
                 source_type: None,
                 extraction_method: None,
-                via_wayback: None,
                 char_count: None,
             };
         }
@@ -236,7 +221,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                     error_reason: Some(reason),
                     source_type: None,
                     extraction_method: None,
-                    via_wayback: None,
                     char_count: None,
                 };
             }
@@ -302,9 +286,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
     let (response, final_url) = match fetched {
         Ok(fetched) => fetched,
         Err(failure) => {
-            if let Some(recovered) = recover_with_wayback(&req).await {
-                return recovered;
-            }
             return make_error_page(
                 &url,
                 max_chars,
@@ -382,10 +363,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         if result.status == "ok" {
             return result;
         }
-        // PDF extraction failed — try Wayback fallback
-        if let Some(recovered) = recover_with_wayback(&req).await {
-            return recovered;
-        }
         return result;
     }
 
@@ -410,9 +387,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         .await;
         if result.status == "ok" {
             return result;
-        }
-        if let Some(recovered) = recover_with_wayback(&req).await {
-            return recovered;
         }
         return result;
     }
@@ -439,9 +413,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         if result.status == "ok" {
             return result;
         }
-        if let Some(recovered) = recover_with_wayback(&req).await {
-            return recovered;
-        }
         return result;
     }
 
@@ -457,9 +428,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
             .await;
             if result.status == "ok" {
                 return result;
-            }
-            if let Some(recovered) = recover_with_wayback(&req).await {
-                return recovered;
             }
             return result;
         }
@@ -483,9 +451,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
             .await;
             if result.status == "ok" {
                 return result;
-            }
-            if let Some(recovered) = recover_with_wayback(&req).await {
-                return recovered;
             }
             return result;
         }
@@ -513,7 +478,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                 error_reason: None,
                 source_type: Some("webpage".into()),
                 extraction_method: Some("readability".into()),
-                via_wayback: None,
                 char_count: None,
             },
             Err(reason) => FetchedPage {
@@ -524,7 +488,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                 error_reason: Some(reason.to_string()),
                 source_type: None,
                 extraction_method: None,
-                via_wayback: None,
                 char_count: None,
             },
         }
@@ -532,9 +495,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
     .await;
 
     if extraction_result.status != "ok" {
-        if let Some(recovered) = recover_with_wayback(&req).await {
-            return recovered;
-        }
         let reason = extraction_result
             .error_reason
             .unwrap_or_else(|| "HTML extraction failed".into());
@@ -546,9 +506,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
 
     let content_trimmed = primary_content.trim();
     if is_low_quality_extracted_text(content_trimmed) {
-        if let Some(recovered) = recover_with_wayback(&req).await {
-            return recovered;
-        }
         return make_error_page(
             &url,
             max_chars,
@@ -583,7 +540,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         error_reason: None,
         source_type: Some("webpage".into()),
         extraction_method: Some("readability".into()),
-        via_wayback: None,
         char_count: None,
     }
 }
@@ -598,7 +554,6 @@ pub async fn fetch_and_extract_pages(
     cache_dir: PathBuf,
     bypass_cache: Option<bool>,
     advanced_search_bundle_enabled: Option<bool>,
-    wayback_fallback_enabled: Option<bool>,
     batch_grace_secs: Option<u64>,
     max_attempts: Option<u32>,
 ) -> Result<Vec<FetchedPage>, String> {
@@ -616,7 +571,6 @@ pub async fn fetch_and_extract_pages(
     let max_chars = max_chars_per_source.clamp(500, 50_000);
     let timeout = timeout_secs.clamp(2, 30);
     let bundle_enabled = advanced_search_bundle_enabled.unwrap_or(true);
-    let wayback_enabled = wayback_fallback_enabled.unwrap_or(true);
     let grace_secs = batch_grace_secs
         .unwrap_or(FETCH_BUDGET_GRACE_SECS)
         .min(FETCH_BUDGET_GRACE_SECS);
@@ -624,7 +578,7 @@ pub async fn fetch_and_extract_pages(
         .unwrap_or(FETCH_MAX_ATTEMPTS)
         .clamp(1, FETCH_MAX_ATTEMPTS);
     // One shared wall-clock budget keeps a single dead host from stalling the
-    // whole batch: retries, redirect hops and Wayback recovery all share it.
+    // whole batch: retries and redirect hops share it.
     let deadline = Instant::now() + Duration::from_secs(timeout + grace_secs);
 
     let mut tasks = Vec::with_capacity(urls.len());
@@ -640,7 +594,6 @@ pub async fn fetch_and_extract_pages(
                 max_chars,
                 cache_dir,
                 advanced_search_bundle_enabled: bundle_enabled,
-                wayback_fallback_enabled: wayback_enabled,
                 deadline: Some(deadline),
                 max_attempts: effective_max_attempts,
             };
@@ -703,19 +656,6 @@ pub fn get_web_fetch_cache_stats(
 mod tests {
     use super::*;
 
-    fn request(url: &str, wayback: bool, deadline: Option<Instant>) -> FetchRequest {
-        FetchRequest {
-            url: url.to_string(),
-            timeout_secs: 8,
-            max_chars: 8000,
-            cache_dir: std::env::temp_dir(),
-            advanced_search_bundle_enabled: true,
-            wayback_fallback_enabled: wayback,
-            deadline,
-            max_attempts: FETCH_MAX_ATTEMPTS,
-        }
-    }
-
     #[test]
     fn resolves_relative_and_absolute_redirects() {
         let base = url::Url::parse("http://example.com/a/b").unwrap();
@@ -740,22 +680,6 @@ mod tests {
         assert_eq!(
             fetch_retry_delay(2, Some(Duration::from_secs(7))),
             Duration::from_secs(7)
-        );
-    }
-
-    #[tokio::test]
-    async fn wayback_is_skipped_when_disabled_or_out_of_budget() {
-        assert!(
-            recover_with_wayback(&request("https://example.com", false, None))
-                .await
-                .is_none()
-        );
-
-        let expired = Instant::now() - Duration::from_secs(1);
-        assert!(
-            recover_with_wayback(&request("https://example.com", true, Some(expired)))
-                .await
-                .is_none()
         );
     }
 }

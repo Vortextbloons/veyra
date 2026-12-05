@@ -184,7 +184,7 @@ export function createPiChatTools(options: {
       if (call.name === "web_search") {
         const query = String(call.arguments.query ?? "").trim();
         if (!query) throw new Error("A search query is required");
-        const bundle = await runSearch(query, { workflow: "chat", projectId, signal });
+        const bundle = await runSearch(query, { projectId, signal });
         return buildSearchContextBlock(bundle, { tokenLimit: resolveSearchContextTokenLimit({ projectId }) });
       }
       if (call.name === "ask_question") {

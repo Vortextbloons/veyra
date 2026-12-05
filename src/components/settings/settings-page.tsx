@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Sparkles,
   Wrench,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import { GeneralSettings } from "./general-settings";
@@ -45,7 +46,7 @@ const TABS: { id: SettingsTab; label: string; blurb: string; icon: LucideIcon }[
   { id: "extensions", label: "Extensions", blurb: "MCP servers and approvals", icon: Puzzle },
 ];
 
-export function SettingsPage() {
+export function SettingsPage({ onClose }: { onClose?: () => void }) {
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
 
   return (
@@ -55,11 +56,22 @@ export function SettingsPage() {
           aria-label="Settings sections"
           className="flex w-[228px] shrink-0 flex-col border-r border-[var(--color-border)] px-3 py-5 max-[900px]:w-[68px]"
         >
-          <div className="mb-4 px-2 max-[900px]:px-0">
+          <div className="mb-4 flex items-center justify-between gap-2 px-2 max-[900px]:flex-col max-[900px]:items-center max-[900px]:px-0">
             <p className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-white max-[900px]:justify-center">
               <Globe2 className="hidden size-4 text-[var(--color-text-dim)] max-[900px]:block" />
               <span className="max-[900px]:hidden">Settings</span>
             </p>
+            {onClose && (
+              <button
+                type="button"
+                aria-label="Close settings"
+                title="Close settings"
+                onClick={onClose}
+                className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--color-text-dim)] transition-colors hover:bg-white/[0.06] hover:text-white"
+              >
+                <X className="size-4" />
+              </button>
+            )}
           </div>
           <div className="space-y-1">
             {TABS.map((tab) => {

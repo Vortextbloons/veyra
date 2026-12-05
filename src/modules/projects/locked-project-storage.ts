@@ -99,16 +99,21 @@ export function forgetLockedProjectId(projectId: string): void {
  */
 function purgeProjectFromSharedStores(projectId: string): void {
   const chat = useChatStore.getState();
-  const protectedConversations = chat.conversations.filter(
-    (conversation) => conversation.projectId === projectId,
+  const protectedEntries = chat.conversations.filter(
+    (entry) => entry.projectId === projectId,
   );
-  if (protectedConversations.length > 0) {
+  if (protectedEntries.length > 0) {
+    const nextLoaded = { ...chat.loadedConversations };
+    for (const entry of protectedEntries) {
+      delete nextLoaded[entry.id];
+    }
     useChatStore.setState({
       conversations: chat.conversations.filter(
-        (conversation) => conversation.projectId !== projectId,
+        (entry) => entry.projectId !== projectId,
       ),
+      loadedConversations: nextLoaded,
       activeConversationId:
-        protectedConversations.some((c) => c.id === chat.activeConversationId)
+        protectedEntries.some((c) => c.id === chat.activeConversationId)
           ? null
           : chat.activeConversationId,
     });
@@ -219,13 +224,30 @@ export function initializeLockedConversationSaves(): void {
   if (conversationSavesInitialized) return;
   conversationSavesInitialized = true;
   useChatStore.subscribe((state, previous) => {
-    if (state.conversations === previous.conversations) return;
+    if (
+      state.loadedConversations === previous.loadedConversations &&
+      state.conversations === previous.conversations
+    ) {
+      return;
+    }
     const vault = useVaultSessionStore.getState();
     for (const projectId of Object.keys(vault.sessions)) {
       if (vault.phaseFor(projectId) !== "unlocked") continue;
-      const before = previous.conversations.filter((chat) => chat.projectId === projectId);
-      const after = state.conversations.filter((chat) => chat.projectId === projectId);
-      if (before.length === after.length && before.every((chat, index) => chat === after[index])) continue;
+      const before = Object.values(previous.loadedConversations).filter(
+        (chat) => chat.projectId === projectId,
+      );
+      const after = Object.values(state.loadedConversations).filter(
+        (chat) => chat.projectId === projectId,
+      );
+      const indexBefore = previous.conversations.filter((entry) => entry.projectId === projectId);
+      const indexAfter = state.conversations.filter((entry) => entry.projectId === projectId);
+      if (
+        before.length === after.length &&
+        before.every((chat, index) => chat === after[index]) &&
+        indexBefore.length === indexAfter.length
+      ) {
+        continue;
+      }
       const generation = vault.generationFor(projectId);
       void saveLockedConversations(projectId, after).then(() => {
         const current = useVaultSessionStore.getState();

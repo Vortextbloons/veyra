@@ -293,7 +293,6 @@ pub(crate) async fn handle_youtube(
                 error_reason: None,
                 source_type: Some("youtube".into()),
                 extraction_method: Some("youtube_captions".into()),
-                via_wayback: None,
                 char_count: None,
             };
         }
@@ -418,7 +417,6 @@ pub(crate) async fn handle_youtube(
         error_reason: None,
         source_type: Some("youtube".into()),
         extraction_method: Some("youtube_captions".into()),
-        via_wayback: None,
         char_count: None,
     }
 }

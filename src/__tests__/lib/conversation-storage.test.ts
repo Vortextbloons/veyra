@@ -4,13 +4,36 @@ const mocks = vi.hoisted(() => ({
   key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
   primary: null as string | null,
   backup: null as string | null,
+  indexPrimary: null as string | null,
+  items: new Map<string, string>(),
+  markedImported: false,
   saveFails: false,
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async (command: string) => {
+  invoke: vi.fn(async (command: string, args?: Record<string, unknown>) => {
     if (command === "load_conversation_snapshots") {
       return { primary: mocks.primary, backup: mocks.backup };
+    }
+    if (command === "load_conversation_index") {
+      return { primary: mocks.indexPrimary, backup: null };
+    }
+    if (command === "save_conversation_index") {
+      if (mocks.saveFails) throw new Error("disk unavailable");
+      mocks.indexPrimary = String(args?.indexJson ?? "");
+      return undefined;
+    }
+    if (command === "load_conversation_item") {
+      return { primary: mocks.items.get(String(args?.id ?? "")) ?? null, backup: null };
+    }
+    if (command === "save_conversation_item") {
+      if (mocks.saveFails) throw new Error("disk unavailable");
+      mocks.items.set(String(args?.id ?? ""), String(args?.itemJson ?? ""));
+      return undefined;
+    }
+    if (command === "mark_legacy_conversations_imported") {
+      mocks.markedImported = true;
+      return undefined;
     }
     if (command === "load_or_create_conversation_key") return mocks.key;
     if (command === "save_conversations" && mocks.saveFails) {
@@ -184,5 +207,24 @@ describe("conversation-storage recovery", () => {
       severity: "error",
       message: expect.stringContaining("could not save"),
     });
+  });
+
+  it("performs a one-time legacy import into the indexed store and loads items on demand", async () => {
+    mocks.indexPrimary = null;
+    mocks.items.clear();
+    mocks.markedImported = false;
+    mocks.primary = await encryptedSnapshot(10);
+    const storage = await import("@/lib/conversation-storage");
+
+    const { entries, importedLegacy } = await storage.loadConversationIndex();
+    expect(importedLegacy).toBe(true);
+    expect(entries).toEqual([
+      expect.objectContaining({ id: "conversation-1", title: "Recovered" }),
+    ]);
+    expect(mocks.markedImported).toBe(true);
+    expect(mocks.items.has("conversation-1")).toBe(true);
+
+    const loaded = await storage.loadConversationItem("conversation-1");
+    expect(loaded).toMatchObject({ id: "conversation-1", title: "Recovered" });
   });
 });

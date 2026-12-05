@@ -53,19 +53,8 @@ function withSoftTimeout(
 }
 
 export type RunSearchOptions = {
-  /** Bound ordinary chat reading costs (page count, per-page timeout). */
-  workflow?: "chat";
   projectId?: string;
   signal?: AbortSignal;
-  onFetchProgress?: (completed: number, total: number) => void;
-  /** Override the user's search-speed preset for workflows that require full-quality results. */
-  speedPreset?: "fast" | "normal";
-  /**
-   * When true, skip the page-fetch/extract step that normally runs after search.
-   * Callers that read the pages themselves with larger limits avoid the wasted
-   * intermediate fetch (and the truncated content it would cache).
-   */
-  skipFetch?: boolean;
   request?: SearchInput;
 };
 
@@ -77,9 +66,8 @@ export async function runSearch(
     options && typeof (options as AbortSignal).aborted !== "undefined"
       ? { signal: options as AbortSignal }
       : (options as RunSearchOptions) ?? {};
-  const { signal, projectId, onFetchProgress, skipFetch } = opts;
+  const { signal, projectId } = opts;
   const request = opts.request ?? { query };
-  const isChat = opts.workflow === "chat";
 
   if (signal?.aborted) {
     throw new DOMException("Aborted", "AbortError");
@@ -96,7 +84,7 @@ export async function runSearch(
     : undefined;
   const projectSettings = projectRecord?.settings;
 
-  const isFast = (opts.speedPreset ?? settings.webSearchSpeedPreset) === "fast";
+  const isFast = settings.webSearchSpeedPreset === "fast";
 
   const fetchEnabled = isFast
     ? false
@@ -106,14 +94,14 @@ export async function runSearch(
     : Math.max(
         1,
         Math.min(
-          isChat ? 3 : 10,
+          3,
           projectSettings?.webSearchFetchCount ?? settings.webSearchFetchCount,
         ),
       );
   const perPageTimeoutSecs = Math.max(
     2,
     Math.min(
-      isChat ? 4 : 30,
+      4,
       projectSettings?.webSearchPerPageTimeoutSecs ??
         settings.webSearchPerPageTimeoutSecs,
     ),
@@ -126,10 +114,7 @@ export async function runSearch(
         settings.webSearchFetchMaxCharsPerSource,
     ),
   );
-  const tokenLimit = resolveSearchContextTokenLimit({
-    projectId,
-    ...(opts.speedPreset ? { speedPreset: opts.speedPreset } : {}),
-  });
+  const tokenLimit = resolveSearchContextTokenLimit({ projectId });
 
   const run = async (): Promise<SearchContextBundle> => {
     const maxResults = isFast ? 3 : Math.min(12, settings.webSearchMaxResults ?? 8);
@@ -145,11 +130,10 @@ export async function runSearch(
           advancedSearchBundleEnabled: settings.advancedSearchBundleEnabled,
           bundleArxivSearch: settings.bundleArxivSearch,
           bundleWikipediaSearch: settings.bundleWikipediaSearch,
-          directArxivSearch: isChat ? request.intent === "academic" : true,
-          directWikipediaSearch: isChat
-            ? (!request.intent || request.intent === "general") &&
-              /\b(what (?:is|are|was|were)|who (?:is|was|were)|explain|overview|background|history of|definition of)\b/i.test(query)
-            : true,
+          directArxivSearch: request.intent === "academic",
+          directWikipediaSearch:
+            (!request.intent || request.intent === "general") &&
+            /\b(what (?:is|are|was|were)|who (?:is|was|were)|explain|overview|background|history of|definition of)\b/i.test(query),
         });
 
     const providerResultCounts: Record<string, number> = {};
@@ -194,13 +178,12 @@ export async function runSearch(
     const fetchOptions = {
       ...(isLockedProjectId(projectId) ? { bypassCache: true } : {}),
       advancedSearchBundleEnabled: settings.advancedSearchBundleEnabled,
-      waybackFallbackEnabled: !isChat && settings.bundleWaybackFallback,
-      ...(isChat ? { batchGraceSecs: 1, maxAttempts: 1 } : {}),
+      batchGraceSecs: 1,
+      maxAttempts: 1,
     };
 
     const runFetch = async (urls: string[]): Promise<FetchedPageSummary[]> => {
-      if (skipFetch || !fetchEnabled || urls.length === 0) return [];
-      onFetchProgress?.(0, urls.length);
+      if (!fetchEnabled || urls.length === 0) return [];
       try {
         const pages = await invokeFetchAndExtractPages(
           urls,
@@ -211,7 +194,6 @@ export async function runSearch(
           maxCharsPerSource,
           fetchOptions,
         );
-        onFetchProgress?.(pages.length, urls.length);
         return pages.map((p: FetchedPage) => ({
           url: p.url,
           status: p.status,
@@ -221,7 +203,6 @@ export async function runSearch(
         }));
       } catch (error) {
         console.warn("[web-search] fetch+extract failed, continuing with snippets:", error);
-        onFetchProgress?.(0, urls.length);
         return [];
       }
     };
@@ -281,7 +262,6 @@ export async function runSearch(
             ...(page.extraction_method
               ? { extraction_method: page.extraction_method }
               : {}),
-            ...(page.via_wayback != null ? { via_wayback: page.via_wayback } : {}),
             ...(page.char_count != null ? { char_count: page.char_count } : {}),
             ...(page.source_type ? { source_type: page.source_type } : {}),
           }
@@ -464,11 +444,10 @@ function buildContextBlock(
  * overrides are honoured in both places.
  */
 export function resolveSearchContextTokenLimit(
-  options: { projectId?: string; speedPreset?: "fast" | "normal" } = {},
+  options: { projectId?: string } = {},
 ): number {
   const settings = useSettingsStore.getState();
-  const speedPreset = options.speedPreset ?? settings.webSearchSpeedPreset;
-  if (speedPreset === "fast") {
+  if (settings.webSearchSpeedPreset === "fast") {
     return FAST_CONTEXT_TOKEN_LIMIT;
   }
   const projectRecord = options.projectId

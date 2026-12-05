@@ -1,7 +1,13 @@
 import { create } from "zustand";
 import { notifyMemoryDeletion } from "@/modules/memory/memory-lifecycle";
 import { useChatStore } from "@/stores/chat-store";
-import { flushConversationSave, getConversationStorageIssue, saveConversationSnapshot } from "@/lib/conversation-storage";
+import {
+  deleteConversationItem,
+  flushConversationSave,
+  getConversationStorageIssue,
+  saveConversationIndex,
+  toConversationIndexEntry,
+} from "@/lib/conversation-storage";
 import type {
   ProjectRecord,
   ProjectKind,
@@ -138,15 +144,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       );
       if (legacy.length && useChatStore.getState().hydrationState === "ready" && getConversationStorageIssue()?.severity !== "error") {
         const ids = new Set(legacy.map((project) => project.id));
-        const conversations = useChatStore.getState().conversations.map((conversation) => ({
-          ...conversation,
-          projectId: conversation.projectId && ids.has(conversation.projectId) ? undefined : conversation.projectId,
-          agentSession: conversation.agentSession && conversation.agentSession.projectId && ids.has(conversation.agentSession.projectId)
-            ? { ...conversation.agentSession, projectId: undefined }
-            : conversation.agentSession,
-        }));
-        useChatStore.setState({ conversations });
-        void saveConversationSnapshot(conversations);
+        for (const id of ids) {
+          useChatStore.getState().clearProject(id);
+        }
         await flushConversationSave();
         if (getConversationStorageIssue()?.severity !== "error") {
           await Promise.all(legacy.map((project) => deleteProjectApi(project.id)));
@@ -172,9 +172,19 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         useVaultSessionStore.getState().phaseFor(projectId) !== "unlocked") {
       throw new Error("Project locked before its chats could be restored.");
     }
-    useChatStore.setState((state) => ({
-      conversations: [...state.conversations.filter((chat) => chat.projectId !== projectId), ...conversations],
-    }));
+    useChatStore.setState((state) => {
+      const nextLoaded = { ...state.loadedConversations };
+      for (const conv of conversations) {
+        nextLoaded[conv.id] = conv;
+      }
+      return {
+        conversations: [
+          ...state.conversations.filter((chat) => chat.projectId !== projectId),
+          ...conversations.map(toConversationIndexEntry),
+        ],
+        loadedConversations: nextLoaded,
+      };
+    });
     set((state) => ({
       projects: state.projects.map((project) =>
         project.id === projectId
@@ -330,9 +340,13 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       throw new Error("Lock this project before changing its lock settings.");
     }
 
-    const protectedConversations = useChatStore
+    const protectedEntries = useChatStore
       .getState()
-      .conversations.filter((conversation) => conversation.projectId === id);
+      .conversations.filter((entry) => entry.projectId === id);
+    const loadedList = await Promise.all(
+      protectedEntries.map((entry) => useChatStore.getState().loadConversation(entry.id)),
+    );
+    const protectedConversations = loadedList.filter((c): c is NonNullable<typeof c> => c !== null);
     const protectedMemories = useMemoryStore
       .getState()
       .records.filter((record) => record.projectId === id);
@@ -366,8 +380,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       ),
     }));
 
-    // Rewrite the shared snapshots without the project's content.
-    void saveConversationSnapshot(useChatStore.getState().conversations);
+    // Remove shared item files for the locked project and rewrite the shared index.
+    await Promise.all(protectedEntries.map((entry) => deleteConversationItem(entry.id)));
+    void saveConversationIndex(useChatStore.getState().conversations);
     await flushConversationSave();
   },
 

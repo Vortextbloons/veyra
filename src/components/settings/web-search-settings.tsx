@@ -65,8 +65,6 @@ export function WebSearchSettings() {
       <AdvancedSearchBundleSection
         advancedSearchBundleEnabled={settings.advancedSearchBundleEnabled}
         setAdvancedSearchBundleEnabled={settings.setAdvancedSearchBundleEnabled}
-        bundleWaybackFallback={settings.bundleWaybackFallback}
-        setBundleWaybackFallback={settings.setBundleWaybackFallback}
         bundleArxivSearch={settings.bundleArxivSearch}
         setBundleArxivSearch={settings.setBundleArxivSearch}
         bundleWikipediaSearch={settings.bundleWikipediaSearch}

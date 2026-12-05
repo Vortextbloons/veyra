@@ -35,7 +35,7 @@ describe("Pi host tool routing", () => {
   it("returns Veyra search evidence to Pi and rechecks connectivity before execution", async () => {
     const tools = bridge();
     expect(await tools.handle(request("web_search", { query: "test query" }))).toBe("Evidence with source links");
-    expect(mocks.search).toHaveBeenCalledWith("test query", expect.objectContaining({ workflow: "chat" }));
+    expect(mocks.search).toHaveBeenCalledWith("test query", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     useConnectivityStore.setState({ effectiveConnectivity: "offline" });
     expect(await tools.handle(request("web_search", { query: "second query" }))).toContain("no longer enabled");
     expect(mocks.search).toHaveBeenCalledTimes(1);

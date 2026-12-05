@@ -34,20 +34,6 @@
       ]
     },
     {
-      "identifier": "shell:allow-execute",
-      "allow": [
-        {
-          "name": "lms",
-          "cmd": "lms",
-          "args": [
-            "--version",
-            ["daemon", "up"],
-            ["server", "start"]
-          ]
-        }
-      ]
-    },
-    {
       "identifier": "shell:allow-open",
       "allow": [
         { "url": "https://**" },
