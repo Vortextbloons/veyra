@@ -92,28 +92,3 @@ export interface UpdateProjectInput {
   lastOpenedAt?: string;
 }
 
-// ── UI helpers ──────────────────────────────────────────────────────────────
-
-export const PROJECT_KIND_LABELS: Record<ProjectKind, string> = {
-  app: "App",
-  class: "Class",
-  client: "Client",
-  codebase: "Codebase",
-  creative: "Creative",
-  research: "Research",
-  general: "General",
-};
-
-export const PROJECT_COLORS = [
-  "indigo",
-  "violet",
-  "blue",
-  "cyan",
-  "teal",
-  "emerald",
-  "amber",
-  "orange",
-  "rose",
-  "pink",
-  "slate",
-] as const;

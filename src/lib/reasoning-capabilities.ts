@@ -95,14 +95,6 @@ const knownControls = new Map<string, ReasoningControl>();
 const knownLevels = new Map<string, ReasoningLevel[]>();
 const CACHE_TTL_MS = 120_000;
 
-export function getCachedReasoningControl(key: string): ReasoningControl | undefined {
-  return knownControls.get(key);
-}
-
-export function getCachedReasoningLevels(key: string): ReasoningLevel[] | undefined {
-  return knownLevels.get(key);
-}
-
 export function invalidateReasoningCache(): void {
   cache.clear();
 }

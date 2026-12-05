@@ -81,8 +81,8 @@ export function AgentOutputView({
     }
   }, [session.events]);
 
-  const projectTurns = useMemo(createAgentTranscriptProjection, []);
-  const selectRows = useMemo(createActivityRowsSelector, []);
+  const projectTurns = useMemo(() => createAgentTranscriptProjection(), []);
+  const selectRows = useMemo(() => createActivityRowsSelector(), []);
   const turns = projectTurns(session.events, session.model);
   const hasAssistantAfterLastPrompt = turns.at(-1)?.role === "assistant";
   const showWorkingTurn = isRunning && !hasAssistantAfterLastPrompt;
@@ -143,7 +143,7 @@ export function AgentOutputView({
   );
 }
 
-function ToolActivityGroup({ label, turns }: { label: string; turns: AgentChatTurnModel[] }) {
+const ToolActivityGroup = memo(function ToolActivityGroup({ label, turns }: { label: string; turns: AgentChatTurnModel[] }) {
   const [hasOpened, setHasOpened] = useState(false);
   return (
     <details onToggle={(event) => {
@@ -168,7 +168,7 @@ function ToolActivityGroup({ label, turns }: { label: string; turns: AgentChatTu
       </div>}
     </details>
   );
-}
+});
 
 export const AgentActivityCard = memo(function AgentActivityCard({ turn }: { turn: AgentChatTurnModel }) {
   const isTool = turn.kind === "tool";

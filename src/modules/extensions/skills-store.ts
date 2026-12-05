@@ -260,11 +260,6 @@ function migratePersistedSkills(persisted: unknown, version: number) {
   };
 }
 
-/** Copies a skill's editable fields into a draft for a new entry. */
-export function skillToDraft(skill: SkillRecord, name = skill.name): SkillDraft {
-  return { name, description: skill.description, instructions: skill.instructions, provenance: "local", metadata: skill.metadata };
-}
-
 const LEGACY_IMPORTED_KEY = "veyra.skills.legacy-imported.v1";
 
 /**

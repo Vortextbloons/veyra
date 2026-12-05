@@ -702,6 +702,9 @@ export const useAgentStore = create<AgentStore>()(
           ].filter(Boolean).join("\n\n");
           const piStartedAt = performance.now();
           let firstTokenMs: number | undefined;
+          let callFirstTokenAt: number | undefined;
+          let decodedTokens = 0;
+          let decodeMs = 0;
           const result = await runPiAgent(
             {
               sessionId: id,
@@ -734,7 +737,9 @@ export const useAgentStore = create<AgentStore>()(
               const parsedEvent = parsePiEvent(rawEvent);
               if (!parsedEvent || abortController.signal.aborted) return;
               if (isStreamingDelta(parsedEvent)) {
-                firstTokenMs ??= Math.round(performance.now() - piStartedAt);
+                const now = performance.now();
+                callFirstTokenAt ??= now;
+                firstTokenMs ??= Math.round(now - piStartedAt);
                 if (pendingDelta && pendingDelta.type !== parsedEvent.type) flushDelta();
                 if (pendingDelta) {
                   pendingDelta.detail = (pendingDelta.detail ?? "") + parsedEvent.detail;
@@ -745,8 +750,19 @@ export const useAgentStore = create<AgentStore>()(
                 }
                 return;
               }
-              flushDelta();
               if (parsedEvent.type === "token_update") {
+                const usage = parsedEvent.contextUsage;
+                const callDecodeMs = callFirstTokenAt === undefined ? 0 : performance.now() - callFirstTokenAt;
+                callFirstTokenAt = undefined;
+                // Weight each model call by its decode window, excluding tool waits.
+                if (usage && callDecodeMs > 0) {
+                  decodedTokens += usage.output;
+                  decodeMs += callDecodeMs;
+                }
+                const decodeTokensPerSecond = decodeMs > 0 && decodedTokens > 0
+                  ? decodedTokens / (decodeMs / 1000)
+                  : undefined;
+                flushDelta();
                 const tokens = parseInt(parsedEvent.detail ?? "0", 10);
                 if (Number.isFinite(tokens) && tokens >= 0) {
                   set((state) => {
@@ -755,13 +771,14 @@ export const useAgentStore = create<AgentStore>()(
                     return {
                       sessions: patchSession(state.sessions, id, {
                         contextTokens: tokens,
-                        contextUsage: parsedEvent.contextUsage && { ...parsedEvent.contextUsage, firstTokenMs },
+                        contextUsage: usage && { ...usage, firstTokenMs, decodeTokensPerSecond },
                       }),
                     };
                   });
                 }
                 return;
               }
+              flushDelta();
               publishEvent(parsedEvent);
             },
             { signal: abortController.signal, onUiRequest: (request) => {

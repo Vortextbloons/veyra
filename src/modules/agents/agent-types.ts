@@ -1,5 +1,5 @@
 import type { ContextTokenUsage } from "./context-usage";
-import { REASONING_LEVELS, type ReasoningLevel } from "@/lib/reasoning-capabilities";
+import type { ReasoningLevel } from "@/lib/reasoning-capabilities";
 import type { MessageAttachment } from "@/lib/message-attachments";
 import type { Artifact } from "@/modules/chat/artifact";
 import type { HtmlPreview } from "@/modules/chat/html-preview";
@@ -8,7 +8,6 @@ import type { SkillInvocation } from "@/modules/extensions/extension-types";
 
 /** Legacy values remain readable for saved sessions. New conversations use chat. */
 export type AgentMode = "chat" | "plan" | "build";
-export const AGENT_REASONING_LEVELS = REASONING_LEVELS;
 export type AgentReasoningLevel = ReasoningLevel;
 
 export type AgentStatus =

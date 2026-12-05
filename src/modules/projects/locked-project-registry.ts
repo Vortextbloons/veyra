@@ -53,8 +53,3 @@ export function stripLockedMemories(records: MemoryRecord[]): MemoryRecord[] {
   const filtered = records.filter((record) => !isLockedProjectId(record.projectId));
   return filtered.length === records.length ? records : filtered;
 }
-
-/** True when a conversation must not be shown or persisted outside its vault. */
-export function isProtectedConversation(conversation: Conversation): boolean {
-  return isLockedProjectId(conversation.projectId);
-}

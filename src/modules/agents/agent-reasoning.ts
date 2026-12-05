@@ -5,7 +5,6 @@
 export {
   effectiveReasoningLevel,
   fallbackModelReasoning,
-  inspectModelReasoning as inspectAgentReasoning,
   reasoningModelKey,
   reasoningToggleState,
 } from "@/lib/reasoning-capabilities";

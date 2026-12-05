@@ -6,18 +6,23 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useProjectStore } from "@/modules/projects/project-store";
 
+function createSessionSummarySelector() {
+  let previous: Pick<AgentSession, "id" | "sourceConversationId" | "projectId" | "title" | "status" | "startedAt" | "endedAt">[] = [];
+  let previousSessions: AgentSession[] | undefined;
+  return (state: ReturnType<typeof useAgentStore.getState>) => {
+    if (state.sessions === previousSessions) return previous;
+    previous = state.sessions.map(({ id, sourceConversationId, projectId, title, status, startedAt, endedAt }, index) => {
+      const summary = { id, sourceConversationId, projectId, title, status, startedAt, endedAt };
+      return shallow(summary, previous[index]) ? previous[index] : summary;
+    });
+    previousSessions = state.sessions;
+    return previous;
+  };
+}
+
 export function useAgentDispatch() {
   const projectId = useProjectStore((state) => state.activeProjectId) ?? undefined;
-  const selectSessionSummaries = useMemo(() => {
-    let previous: Pick<AgentSession, "id" | "sourceConversationId" | "projectId" | "title" | "status" | "startedAt" | "endedAt">[] = [];
-    return (state: ReturnType<typeof useAgentStore.getState>) => {
-      previous = state.sessions.map(({ id, sourceConversationId, projectId, title, status, startedAt, endedAt }, index) => {
-        const summary = { id, sourceConversationId, projectId, title, status, startedAt, endedAt };
-        return shallow(summary, previous[index]) ? previous[index] : summary;
-      });
-      return previous;
-    };
-  }, []);
+  const selectSessionSummaries = useMemo(() => createSessionSummarySelector(), []);
   const agentSessions = useAgentStore(useShallow(selectSessionSummaries));
   const activeAgentSessionId = useAgentStore((state) => state.activeSessionId);
   const agentRuntimeAvailable = useAgentStore((state) => state.runtimeAvailable);

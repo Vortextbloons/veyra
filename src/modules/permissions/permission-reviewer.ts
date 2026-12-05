@@ -35,8 +35,6 @@ const REVIEW_MAX_CHARS = 12_000;
 const REVIEW_TIMEOUT_MS = 30_000;
 const REVIEW_MAX_OUTPUT_CHARS = 4_000;
 
-export class ReviewerUnavailableError extends Error {}
-
 /** The exact, minimal JSON payload the reviewer is asked about. */
 export function buildReviewPayload(invocation: PermissionInvocation): string {
   const payload = {

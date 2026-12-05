@@ -37,24 +37,6 @@ export type LockReason =
   | "quit"
   | "restart";
 
-type LockListener = (projectId: string, reason: LockReason) => void;
-const listeners = new Set<LockListener>();
-
-export function subscribeProjectLocked(listener: LockListener): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-function notifyLocked(projectId: string, reason: LockReason): void {
-  for (const listener of listeners) {
-    try {
-      listener(projectId, reason);
-    } catch {
-      // A listener failure must not abort the rest of the lock sequence.
-    }
-  }
-}
-
 const inFlightLocks = new Map<string, Promise<void>>();
 
 function projectConversations(projectId: string): Conversation[] {
@@ -147,7 +129,7 @@ function clearProjectFromFrontend(projectId: string): void {
 
 export async function lockProjectAndConceal(
   projectId: string,
-  reason: LockReason,
+  _reason: LockReason,
 ): Promise<void> {
   const existing = inFlightLocks.get(projectId);
   if (existing) return existing;
@@ -162,13 +144,11 @@ export async function lockProjectAndConceal(
     }
 
     sessionStore.setPhase(projectId, "locking");
-    // 1. Conceal first: the UI must not show the project while we persist.
-    notifyLocked(projectId, reason);
-    // 2. Stop new work and abort what is running.
+    // 1. Stop new work and abort what is running.
     abortProjectWork(projectId);
 
     try {
-      // 3. Commit encrypted writes while the key still exists.
+      // 2. Commit encrypted writes while the key still exists.
       await persistBeforeLock(projectId);
     } catch (error) {
       // A failed save must not be reported as a clean lock, and the good
@@ -182,7 +162,7 @@ export async function lockProjectAndConceal(
       );
     }
 
-    // 4. Clear content and drop the key. This runs even when the save failed so
+    // 3. Clear content and drop the key. This runs even when the save failed so
     //    no plaintext remains in the window.
     clearProjectFromFrontend(projectId);
     const { useProjectStore } = await import("./project-store");
@@ -199,7 +179,6 @@ export async function lockProjectAndConceal(
       // removed content does not linger in `conversations/index.json`.
       void saveConversationIndex(useChatStore.getState().conversations);
       await flushConversationSave();
-      notifyLocked(projectId, reason);
     }
   })().finally(() => {
     inFlightLocks.delete(projectId);
@@ -214,88 +193,4 @@ export async function lockAllProjectsAndConceal(reason: LockReason): Promise<voi
   const ids = Object.keys(useVaultSessionStore.getState().sessions);
   await Promise.all(ids.map((id) => lockProjectAndConceal(id, reason)));
   await useVaultSessionStore.getState().lockAll();
-}
-
-// ── Automatic lock policies ─────────────────────────────────────────────────
-
-/** Idle time after which an unlocked project auto-locks, when enabled. */
-export const IDLE_LOCK_MS = 5 * 60 * 1000;
-
-let idleTimer: ReturnType<typeof setTimeout> | null = null;
-let idleEnabled = false;
-let activityListener: (() => void) | null = null;
-
-function hasUnlocked(): boolean {
-  return Object.keys(useVaultSessionStore.getState().sessions).length > 0;
-}
-
-function scheduleIdleLock(): void {
-  if (idleTimer) clearTimeout(idleTimer);
-  idleTimer = null;
-  if (!idleEnabled || !hasUnlocked()) return;
-  idleTimer = setTimeout(() => {
-    idleTimer = null;
-    if (!idleEnabled || !hasUnlocked()) return;
-    void lockAllProjectsAndConceal("idle");
-  }, IDLE_LOCK_MS);
-}
-
-/** Enables or disables the optional idle auto-lock policy. */
-export function setIdleLockEnabled(enabled: boolean): void {
-  idleEnabled = enabled;
-  if (enabled && typeof window !== "undefined" && !activityListener) {
-    activityListener = () => scheduleIdleLock();
-    window.addEventListener("pointerdown", activityListener, { passive: true });
-    window.addEventListener("keydown", activityListener, { passive: true });
-  }
-  if (!enabled && activityListener && typeof window !== "undefined") {
-    window.removeEventListener("pointerdown", activityListener);
-    window.removeEventListener("keydown", activityListener);
-    activityListener = null;
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = null;
-    return;
-  }
-  scheduleIdleLock();
-}
-
-/**
- * Registers focus-loss and OS-suspend triggers. Focus loss locks only when the
- * user opted in: losing focus to a menu, a file dialog, or another window is
- * common and must not interrupt ordinary in-project work by default.
- */
-export function installLockLifecycleTriggers(options: {
-  lockOnBlur?: () => boolean;
-} = {}): () => void {
-  if (typeof window === "undefined") return () => undefined;
-
-  const onVisibility = () => {
-    if (document.visibilityState === "hidden") {
-      // A hidden window is a real "navigated away" signal for the workspace, but
-      // it also fires when opening a native dialog. Only lock when the user has
-      // explicitly enabled focus-loss locking.
-      if (options.lockOnBlur?.() && hasUnlocked()) {
-        void lockAllProjectsAndConceal("blur");
-      }
-    }
-  };
-
-  const onPageHide = () => {
-    if (hasUnlocked()) void lockAllProjectsAndConceal("suspend");
-  };
-
-  document.addEventListener("visibilitychange", onVisibility);
-  window.addEventListener("pagehide", onPageHide);
-  return () => {
-    document.removeEventListener("visibilitychange", onVisibility);
-    window.removeEventListener("pagehide", onPageHide);
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = null;
-  };
-}
-
-/** Session generation guard for late async callbacks. */
-export function isCurrentSession(projectId: string, generation: number | null): boolean {
-  if (generation == null) return false;
-  return useVaultSessionStore.getState().generationFor(projectId) === generation;
 }

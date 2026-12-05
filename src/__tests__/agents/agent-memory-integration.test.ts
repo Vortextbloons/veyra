@@ -147,6 +147,45 @@ describe("agent memory integration", () => {
     }
   });
 
+  it("uses provider output counts and only time spent decoding to track turn TPS", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.run.mockImplementationOnce(async (_input, onEvent) => {
+        let sequence = 0;
+        const emit = (payload: Record<string, unknown>) => onEvent({
+          stream: "stdout",
+          sequence: ++sequence,
+          line: JSON.stringify(payload),
+        });
+        const emitDelta = (type: string) => emit({
+          type: "message_update", assistantMessageEvent: { type, delta: "text" },
+        });
+        const emitUsage = (output: number) => emit({
+          type: "message_end", message: { role: "assistant", usage: { input: 500, output } },
+        });
+        vi.advanceTimersByTime(300);
+        emitDelta("thinking_delta");
+        vi.advanceTimersByTime(1000);
+        emitUsage(100);
+        vi.advanceTimersByTime(5000);
+        emitDelta("text_delta");
+        vi.advanceTimersByTime(2000);
+        emitUsage(80);
+        return { stdout: "", stderr: "", exitCode: 0 };
+      });
+      await useAgentStore.getState().startSession({
+        projectPath: "", model: "test-model", prompt: "Measure generation",
+      });
+      expect(useAgentStore.getState().sessions[0].contextUsage).toMatchObject({
+        output: 80,
+        firstTokenMs: 300,
+        decodeTokensPerSecond: 60,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("retrieves project memory and injects it before Pi dispatch", async () => {
     await useAgentStore.getState().startSession({
       projectPath: "c:/work/alpha/",

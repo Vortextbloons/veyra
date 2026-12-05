@@ -85,7 +85,6 @@ export function composeMainSystemPrompt(options: {
   userPrompt?: string;
   projectPromptBlock?: string;
   skillContextBlock?: string;
-  contextAnchoringBlock?: string;
   modelName?: string;
   providerName?: string;
   availableToolNames?: string[];
@@ -99,7 +98,6 @@ export function composeMainSystemPrompt(options: {
   if (options.userPrompt?.trim()) parts.push(buildUserPreferencesBlock(options.userPrompt));
   if (options.projectPromptBlock?.trim()) parts.push(options.projectPromptBlock.trim());
   if (options.skillContextBlock?.trim()) parts.push(options.skillContextBlock.trim());
-  if (options.contextAnchoringBlock?.trim()) parts.push(options.contextAnchoringBlock.trim());
   return parts.join("\n\n");
 }
 
@@ -138,64 +136,6 @@ export function buildModelIdentityBlock(
     return `You are currently running as model: "${name}".`;
   }
   return `You are currently running on provider: ${provider}.`;
-}
-
-export function buildContextAnchoringBlock(): string {
-  const now = new Date();
-  const dateStr = now.toLocaleDateString("en-US", {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-  const timeStr = now.toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  });
-  const platform = navigator.platform;
-
-  return `<veyra_context>
-Current date/time: ${dateStr} at ${timeStr}
-Platform: ${platform}
-</veyra_context>`;
-}
-
-// --- Chat summarization (background job) ---
-
-export const CHAT_SUMMARIZE_SYSTEM = `You summarize chat transcripts so a local assistant can keep context within a token budget.
-
-Rules:
-- Capture goals, decisions, facts, and open questions
-- Use concise bullets or short paragraphs
-- Omit greetings and filler
-- Do not invent information not in the transcript
-- Maximum 400 words
-- Reply with only the summary. No preamble or labels.`;
-
-export function buildSummarizeUserMessage(options: {
-  existingSummary?: string;
-  transcript: string;
-}): string {
-  const existing = options.existingSummary?.trim();
-  const existingBlock = existing
-    ? `Existing summary (merge and update; do not repeat verbatim):\n${existing}\n\n`
-    : "";
-  return `${existingBlock}Transcript:\n${options.transcript.trim()}`;
-}
-
-// --- Auto-naming (background job) ---
-
-export const AUTO_NAME_SYSTEM =
-  "You generate concise, descriptive chat titles. Reply with only the title: 3–7 words, sentence case, no quotes, no period, no prefixes like 'Title:'. No markdown fences or JSON.";
-
-export function buildAutoNameUserMessage(options: {
-  userSnippet: string;
-  assistantSnippet: string;
-}): string {
-  return `User: ${options.userSnippet.trim()}
-
-Assistant: ${options.assistantSnippet.trim()}`;
 }
 
 /** Instructions reflect the actual tool definitions attached to this request. */

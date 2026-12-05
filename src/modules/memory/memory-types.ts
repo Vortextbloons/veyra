@@ -1,7 +1,3 @@
-export type MemoryScope = {
-  projectId?: string;
-};
-
 export type MemoryTurnInput = {
   sourceType: "chat" | "agent";
   sourceId: string;

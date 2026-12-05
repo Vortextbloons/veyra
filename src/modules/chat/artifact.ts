@@ -77,15 +77,6 @@ export function normalizeArtifact(
   };
 }
 
-export function summarizeArtifact(artifact: Artifact): string {
-  const kind = artifact.format === "html"
-    ? "HTML artifact"
-    : artifact.format === "code"
-      ? `${artifact.language || "Code"} file`
-      : "Document";
-  return `${kind}: ${artifact.title}. The finished output is attached to this message.`;
-}
-
 export function artifactDownloadName(artifact: Artifact): string {
   if (artifact.filename) return artifact.filename;
 

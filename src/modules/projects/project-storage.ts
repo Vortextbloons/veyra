@@ -84,18 +84,6 @@ export type LockedProjectContent = {
   settings: ProjectRecord["settings"];
 };
 
-export function toLockedContent(project: ProjectRecord): LockedProjectContent {
-  return {
-    name: project.name,
-    description: project.description,
-    kind: project.kind,
-    color: project.color,
-    icon: project.icon,
-    systemPrompt: project.systemPrompt,
-    settings: project.settings,
-  };
-}
-
 /** Reads a locked project's real content. Throws when the project is not unlocked. */
 export async function readLockedProjectContent(
   projectId: string,

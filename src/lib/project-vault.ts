@@ -60,16 +60,6 @@ export type ProjectContentPayload = {
   memoriesJson: string;
 };
 
-export type EncryptedExportResult = {
-  path: string;
-  bytes: number;
-};
-
-export function isVaultUnavailable(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? "");
-  return /unlocked session|has ended|password-locked|failed authentication/i.test(message);
-}
-
 export async function getVaultStatus(projectId: string): Promise<VaultStatus> {
   return invoke<VaultStatus>("get_project_vault_status", { projectId });
 }
@@ -143,37 +133,11 @@ export async function listVaultRecords(
   return invoke("list_vault_records", { projectId, generation, kind });
 }
 
-export async function changeProjectPassword(
-  projectId: string,
-  currentPassword: string,
-  newPassword: string,
-): Promise<number> {
-  return invoke<number>("change_project_password", {
-    projectId,
-    currentPassword,
-    newPassword,
-  });
-}
-
 export async function deleteLockedProject(
   projectId: string,
   password: string,
 ): Promise<void> {
   await invoke("delete_locked_project", { projectId, password });
-}
-
-export async function exportLockedProject(
-  projectId: string,
-  generation: number | null,
-  targetPath: string,
-  options?: { plaintext?: boolean },
-): Promise<EncryptedExportResult> {
-  return invoke<EncryptedExportResult>("export_locked_project", {
-    projectId,
-    generation,
-    targetPath,
-    plaintext: options?.plaintext ?? false,
-  });
 }
 
 /** Reads and JSON-parses one record; returns null when it does not exist. */

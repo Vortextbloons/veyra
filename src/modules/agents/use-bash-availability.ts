@@ -35,9 +35,3 @@ export function useBashAvailability(enabled: boolean): BashAvailability | null {
 
   return enabled ? availability : null;
 }
-
-/** Test seam: forgets the cached probe. */
-export function resetBashAvailabilityCache(): void {
-  cached = null;
-  inFlight = null;
-}

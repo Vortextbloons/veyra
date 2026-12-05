@@ -22,11 +22,6 @@ export const MAX_INTERACTIVE_ANSWER_CHARS = MAX_PROGRAM_CHARS;
 
 const MAX_TITLE_CHARS = 80;
 
-export function summarizeInteractiveAnswer(answer: InteractiveAnswer): string {
-  const title = answer.title?.trim();
-  return `Interactive answer${title ? `: ${title}` : ""} (openui-lang program, ${answer.program.length} characters).`;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

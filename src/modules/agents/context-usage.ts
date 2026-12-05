@@ -4,6 +4,7 @@ export type ContextTokenUsage = {
   cacheRead?: number;
   cacheWrite?: number;
   firstTokenMs?: number;
+  decodeTokensPerSecond?: number;
 };
 
 /** Pi reports cached input separately; it still occupies input context. */

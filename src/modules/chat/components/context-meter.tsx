@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { X } from "lucide-react";
 import type { ContextBreakdown, ContextStats } from "@/modules/chat/chat-types";
 import { CONTEXT_BLOCK_ACCENTS } from "@/modules/chat/chat-types";
 import { getBreakdownInputTokens } from "@/lib/context-breakdown";
 import { formatTokenCount } from "@/lib/format-tokens";
+import { formatTokensPerSecond } from "@/lib/performance";
+import { DialogSurface } from "@/components/dialog-surface";
 import { ContextBreakdownPanel } from "@/modules/chat/components/context-breakdown";
 
-const POPOVER_WIDTH = 300;
+const POPOVER_WIDTH = 228;
 const VIEWPORT_PAD = 12;
 const POPOVER_GAP = 10;
-const HIDE_DELAY_MS = 120;
+const DIAL_MAX_TPS = 200;
 
 function tokenLength(tokens: number, contextLimit: number, circumference: number): number {
   if (tokens <= 0 || contextLimit <= 0) return 0;
@@ -163,6 +165,28 @@ function ContextMeterDetails({
   );
 }
 
+function DecodeSpeedometer({ rate }: { rate?: number }) {
+  const sweep = Math.min(rate ?? 0, DIAL_MAX_TPS) / DIAL_MAX_TPS * 180;
+  return (
+    <div className="relative mx-auto h-16 w-32 overflow-hidden text-center">
+      <div
+        aria-hidden="true"
+        className="absolute left-0 top-0 size-32 rounded-full"
+        style={{
+          background: `conic-gradient(from 270deg, var(--color-accent) 0deg ${sweep}deg, var(--color-border-strong) ${sweep}deg 180deg, transparent 180deg)`,
+          maskImage: "radial-gradient(closest-side, transparent calc(100% - 5px), black calc(100% - 5px))",
+        }}
+      />
+      <div className="absolute inset-x-0 bottom-0">
+        <div className="text-base font-semibold tabular-nums text-[var(--color-text)]">
+          {rate === undefined ? "—" : formatTokensPerSecond(rate)}
+        </div>
+        <div className="text-[10px] text-[var(--color-text-dim)]">Decode speed</div>
+      </div>
+    </div>
+  );
+}
+
 export function ContextMeterButton({
   stats,
   breakdown,
@@ -176,199 +200,140 @@ export function ContextMeterButton({
   const reservedTokens = breakdown?.reservedOutputTokens ?? stats?.reservedOutputTokens ?? 0;
   const remainingTokens = Math.max(0, limit - usedTokens - reservedTokens);
   const reservedPercent = limit > 0 ? reservedTokens / limit * 100 : 0;
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  const hideTimerRef = useRef<number | null>(null);
-  const [open, setOpen] = useState(false);
-  const [pinned, setPinned] = useState(false);
-  const [positioned, setPositioned] = useState(false);
-  const [breakdownOpen, setBreakdownOpen] = useState(true);
-  const [position, setPosition] = useState({ left: 0, bottom: 0 });
+  const tooltipId = useId();
+  const [position, setPosition] = useState<{ left: number; bottom: number } | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const closeDialog = useCallback(() => setDialogOpen(false), []);
 
-  const clearHideTimer = useCallback(() => {
-    if (hideTimerRef.current !== null) {
-      window.clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => () => clearHideTimer(), [clearHideTimer]);
-
-  const close = useCallback(() => {
-    clearHideTimer();
-    setPinned(false);
-    setOpen(false);
-    setPositioned(false);
-  }, [clearHideTimer]);
-
-  const showPopover = useCallback(() => {
-    clearHideTimer();
-    setOpen(true);
-  }, [clearHideTimer]);
-
-  const hidePopover = useCallback(() => {
-    if (pinned) return;
-    clearHideTimer();
-    hideTimerRef.current = window.setTimeout(() => {
-      setOpen(false);
-      setPositioned(false);
-    }, HIDE_DELAY_MS);
-  }, [clearHideTimer, pinned]);
-
-  const togglePopover = useCallback(() => {
-    if (open && pinned) {
-      close();
-      return;
-    }
-    clearHideTimer();
-    setPinned(true);
-    setOpen(true);
-  }, [clearHideTimer, close, open, pinned]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
-      close();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [close, open]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const trigger = triggerRef.current;
-    const popover = popoverRef.current;
-    if (!trigger || !popover) return;
-
-    const triggerRect = trigger.getBoundingClientRect();
+  function showSummary(trigger: HTMLButtonElement) {
+    if (dialogOpen) return;
+    const rect = trigger.getBoundingClientRect();
     const width = Math.min(POPOVER_WIDTH, window.innerWidth - VIEWPORT_PAD * 2);
-    const preferredLeft = triggerRect.right - width;
-    const left = Math.max(
-      VIEWPORT_PAD,
-      Math.min(preferredLeft, window.innerWidth - width - VIEWPORT_PAD),
-    );
-    const bottom = window.innerHeight - triggerRect.top + POPOVER_GAP;
+    setPosition({
+      left: Math.max(VIEWPORT_PAD, Math.min(rect.right - width, window.innerWidth - width - VIEWPORT_PAD)),
+      bottom: window.innerHeight - rect.top + POPOVER_GAP,
+    });
+  }
 
-    setPosition({ left, bottom });
-    setPositioned(true);
-  }, [open, stats, breakdown]);
-
-  const maxHeight = Math.max(
-    200,
-    window.innerHeight - position.bottom - VIEWPORT_PAD,
-  );
+  const usageRows = [
+    { label: "Used context", value: usedTokens },
+    { label: "Reserved for next reply", value: reservedTokens },
+    { label: "Remaining after reserve", value: remainingTokens },
+  ];
+  const modelRows = [
+    { label: "Input (includes cache)", value: stats?.inputTokens },
+    { label: "Cache read", value: stats?.cacheReadTokens },
+    { label: "Cache write", value: stats?.cacheWriteTokens },
+    { label: "Output", value: stats?.outputTokens },
+  ].filter(({ label, value }) => !label.startsWith("Cache") || value !== undefined);
 
   return (
     <>
       <button
-        ref={triggerRef}
         type="button"
-        aria-label={`Context usage: ${percent}%`}
-        aria-expanded={open}
-        onClick={togglePopover}
-        onMouseEnter={showPopover}
-        onMouseLeave={hidePopover}
-        onFocus={showPopover}
-        onBlur={(event) => {
-          if (!popoverRef.current?.contains(event.relatedTarget as Node | null)) hidePopover();
+        aria-label={`Context usage, ${percent}% used. Open context details`}
+        aria-haspopup="dialog"
+        aria-expanded={dialogOpen}
+        aria-describedby={position && !dialogOpen ? tooltipId : undefined}
+        onClick={() => {
+          setPosition(null);
+          setDialogOpen(true);
+        }}
+        onMouseEnter={(event) => showSummary(event.currentTarget)}
+        onMouseLeave={() => setPosition(null)}
+        onFocus={(event) => showSummary(event.currentTarget)}
+        onBlur={() => setPosition(null)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setPosition(null);
         }}
         className="grid size-8 place-items-center rounded-full transition-colors hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
       >
         <ContextMeterRing percent={percent} breakdown={breakdown} usage={stats} />
       </button>
 
-      {open &&
-        createPortal(
-          <div
-            ref={popoverRef}
-            role="dialog"
-            aria-label="Context usage"
-            onMouseEnter={showPopover}
-            onMouseLeave={hidePopover}
-            style={{
-              position: "fixed",
-              left: position.left,
-              bottom: position.bottom,
-              width: POPOVER_WIDTH,
-              maxWidth: `calc(100vw - ${VIEWPORT_PAD * 2}px)`,
-              maxHeight,
-            }}
-            className={`overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl shadow-black/50 scrollbar-thin transition-opacity duration-150 ${
-              positioned ? "opacity-100" : "pointer-events-none opacity-0"
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <p className="text-[12px] font-semibold text-white">Context</p>
-              <span className="text-[10px] tabular-nums text-[var(--color-text-dim)]">
-                {percent}% used
+      {position && !dialogOpen && createPortal(
+        <div
+          id={tooltipId}
+          role="tooltip"
+          style={{ ...position, width: POPOVER_WIDTH, maxWidth: `calc(100vw - ${VIEWPORT_PAD * 2}px)` }}
+          className="pointer-events-none fixed z-40 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-4 pb-3 pt-4 shadow-xl shadow-black/40"
+        >
+          <DecodeSpeedometer rate={stats?.decodeTokensPerSecond} />
+          <div className="mt-3 border-t border-[var(--color-border)] pt-2">
+            <div className="flex justify-between gap-2 text-[11px] tabular-nums">
+              <span className="text-[var(--color-text-dim)]">Context</span>
+              <span className="font-medium text-[var(--color-text)]">
+                {formatTokenCount(usedTokens)} / {formatTokenCount(limit)} tokens
               </span>
             </div>
-            <div className="py-3">
+            <div className="mt-2">
               <ContextMeterBar percent={percent} breakdown={breakdown} reservedPercent={reservedPercent} usage={stats} />
             </div>
-            <dl className="mb-3 space-y-1.5 text-[11px]">
-              {[
-                ["Used context", usedTokens, "bg-accent"],
-                ["Reserved for next reply", reservedTokens, "bg-white/20"],
-                ["Remaining after reserve", remainingTokens, "bg-white/[0.07]"],
-              ].map(([label, count, color]) => (
-                <div key={String(label)} className="flex items-center justify-between gap-3">
-                  <dt className="flex items-center gap-2 text-[var(--color-text-dim)]"><span className={`size-1.5 rounded-sm ${color}`} />{label}</dt>
-                  <dd className="tabular-nums text-[var(--color-text)]">{Number(count).toLocaleString()}</dd>
-                </div>
-              ))}
-            </dl>
-            <dl className="mb-3 space-y-1.5 border-t border-[var(--color-border)] pt-2 text-[11px]">
-              <div className="mb-2 text-[10px] text-[var(--color-text-dim)]">Latest model call</div>
-              {([
-                ["Input (includes cache)", stats?.inputTokens],
-                ["Cache read", stats?.cacheReadTokens],
-                ["Cache write", stats?.cacheWriteTokens],
-                ["Output", stats?.outputTokens],
-              ] as const).filter(([label, count]) => !label.startsWith("Cache") || count !== undefined).map(([label, count]) => (
-                <div key={String(label)} className="flex items-center justify-between gap-3">
-                  <dt className="flex items-center gap-2 text-[var(--color-text-dim)]"><span className="size-1.5 rounded-sm" style={{ background: label === "Output" ? OUTPUT_COLOR : INPUT_COLOR }} />{label}</dt>
-                  <dd className="tabular-nums text-[var(--color-text)]">{typeof count === "number" ? formatTokenCount(count) : "Pending"}</dd>
-                </div>
-              ))}
-              {stats?.firstTokenMs !== undefined && (
-                <div className="flex items-center justify-between gap-3">
-                  <dt className="text-[var(--color-text-dim)]">First token (turn)</dt>
-                  <dd className="tabular-nums text-[var(--color-text)]">{stats.firstTokenMs.toLocaleString()} ms</dd>
-                </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+
+      {dialogOpen && createPortal(
+        <DialogSurface
+          onClose={closeDialog}
+          ariaLabel="Context details"
+          panelClassName="max-h-[85vh] w-[440px] max-w-[calc(100vw-32px)] overflow-y-auto rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-panel)] shadow-2xl"
+        >
+          <header className="flex items-center justify-between border-b border-[var(--color-border)] px-5 py-4">
+            <h2 className="text-sm font-semibold text-[var(--color-text)]">Context details</h2>
+            <button type="button" onClick={closeDialog} aria-label="Close context details"
+              className="grid size-8 place-items-center rounded-md text-[var(--color-text-dim)] hover:bg-white/5 hover:text-[var(--color-text)]">
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          </header>
+          <div className="space-y-4 p-5">
+            <section aria-label="Context window" className="space-y-3">
+              <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                <p className="text-lg font-semibold text-[var(--color-text)]">
+                  {formatTokenCount(usedTokens)}
+                  <span className="ml-1 text-xs font-normal text-[var(--color-text-dim)]">/ {formatTokenCount(limit)} tokens</span>
+                </p>
+                <span className="text-xs text-[var(--color-text-dim)]">{percent}% used</span>
+              </div>
+              <ContextMeterBar percent={percent} breakdown={breakdown} reservedPercent={reservedPercent} usage={stats} />
+              <dl className="space-y-1.5">
+                {usageRows.map(({ label, value }) => <ContextStat key={label} label={label} value={value.toLocaleString()} />)}
+              </dl>
+            </section>
+            <section aria-label="Latest model call" className="rounded-xl border border-[var(--color-border)] bg-white/[0.02] p-3.5">
+              <h3 className="mb-2.5 text-xs font-semibold text-[var(--color-text)]">Latest model call</h3>
+              <dl className="space-y-1.5">
+                {modelRows.map(({ label, value }) => <ContextStat key={label} label={label} value={value?.toLocaleString() ?? "—"} />)}
+              </dl>
+              {(stats?.firstTokenMs !== undefined || stats?.decodeTokensPerSecond !== undefined) && (
+                <dl className="mt-3 space-y-1.5 border-t border-[var(--color-border)] pt-3">
+                  {stats.firstTokenMs !== undefined && <ContextStat label="First token (turn)" value={`${stats.firstTokenMs.toLocaleString()} ms`} />}
+                  {stats.decodeTokensPerSecond !== undefined && <ContextStat label="Decode speed (turn)" value={formatTokensPerSecond(stats.decodeTokensPerSecond)} />}
+                </dl>
               )}
-            </dl>
+            </section>
             <ContextMeterDetails stats={stats} />
+            {stats?.contextNote && <p className="text-xs text-[var(--color-text-dim)]">{stats.contextNote}</p>}
             {breakdown && (
-              <>
-                <button
-                  type="button"
-                  aria-expanded={breakdownOpen}
-                  onClick={() => setBreakdownOpen((value) => !value)}
-                  className="mt-2.5 flex w-full items-center gap-1 border-t border-[var(--color-border)] pt-2 text-[10.5px] text-[var(--color-text-dim)] transition-colors hover:text-white"
-                >
-                  {breakdownOpen ? (
-                    <ChevronDown className="size-3" />
-                  ) : (
-                    <ChevronRight className="size-3" />
-                  )}
-                  Breakdown
-                </button>
-                {breakdownOpen && <ContextBreakdownPanel breakdown={breakdown} />}
-              </>
+              <details open className="border-t border-[var(--color-border)] pt-3">
+                <summary className="cursor-pointer text-xs font-semibold text-[var(--color-text)]">Context breakdown</summary>
+                <ContextBreakdownPanel breakdown={breakdown} />
+              </details>
             )}
-          </div>,
-          document.body,
-        )}
+          </div>
+        </DialogSurface>,
+        document.body,
+      )}
     </>
+  );
+}
+
+function ContextStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 text-xs">
+      <dt className="text-[var(--color-text-dim)]">{label}</dt>
+      <dd className="text-right tabular-nums text-[var(--color-text)]">{value}</dd>
+    </div>
   );
 }

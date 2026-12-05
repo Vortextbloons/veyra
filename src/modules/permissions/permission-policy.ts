@@ -113,10 +113,6 @@ export const PERMISSION_TOOL_CATALOGUE: PermissionToolDefinition[] = [
   },
 ];
 
-export function findPermissionTool(id: string): PermissionToolDefinition | undefined {
-  return PERMISSION_TOOL_CATALOGUE.find((tool) => tool.id === id);
-}
-
 /** Native tool names Pi exposes only when a project folder is attached. */
 export const NATIVE_PROJECT_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const;
 
@@ -136,8 +132,6 @@ export const PROJECT_FILE_TOOLS: readonly NativeToolName[] = ["read", "edit", "w
 
 /** Native tools a chat can turn on and off by itself. */
 export const TOGGLEABLE_NATIVE_TOOLS: readonly NativeToolName[] = ["bash"];
-
-export const DEFAULT_DISABLED_NATIVE_TOOL_IDS: string[] = [];
 
 /**
  * Whether one built-in tool may run for this chat.
@@ -160,11 +154,6 @@ export function enabledNativeTools(options: {
   chatDisabled: readonly string[];
 }): string[] {
   return NATIVE_TOOLS.filter((tool) => isNativeToolEnabled(tool, options));
-}
-
-/** Tools whose per-chat toggle the composer's “This chat” menu shows. */
-export function toggleableNativeToolLabel(toolName: string): string {
-  return toolName === "bash" ? "Bash commands" : toolName;
 }
 
 function isMcpToolName(toolName: string): boolean {

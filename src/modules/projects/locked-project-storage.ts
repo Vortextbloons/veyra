@@ -39,32 +39,9 @@ export { stripLockedConversations, stripLockedMemories };
 
 const CONVERSATION_KIND: VaultRecordKind = "conversation";
 const MEMORY_KIND: VaultRecordKind = "memory";
-const DRAFT_KIND: VaultRecordKind = "draft";
 
 const saveQueueByProject = new Map<string, Promise<void>>();
 const savedConversationRecords = new WeakSet<Conversation>();
-
-function conversationKey(projectId: string, conversationId: string): string {
-  return `conversation:${projectId}:${conversationId}`;
-}
-
-function memoryKey(projectId: string, memoryId: string): string {
-  return `memory:${projectId}:${memoryId}`;
-}
-
-/** Projects that own a vault and therefore must stay out of shared storage. */
-export function lockedProjectIds(): Set<string> {
-  const { sessions } = useVaultSessionStore.getState();
-  // An open vault is unambiguously locked-by-design even if the registry has
-  // not caught up yet, so union both sources.
-  return new Set([...getLockedProjectIds(), ...Object.keys(sessions)]);
-}
-
-export function isLockedProject(projectId: string | undefined): boolean {
-  if (!projectId) return false;
-  return isLockedProjectId(projectId)
-    || Boolean(useVaultSessionStore.getState().sessions[projectId]);
-}
 
 /**
  * Registers the authoritative set of lock-enabled projects and removes any
@@ -133,18 +110,6 @@ function purgeProjectFromSharedStores(projectId: string): void {
 }
 
 // ── Locked conversations ────────────────────────────────────────────────────
-
-/** Reads one locked conversation. Throws when the project is not unlocked. */
-export async function readLockedConversation(
-  projectId: string,
-  conversationId: string,
-): Promise<Conversation | null> {
-  const generation = useVaultSessionStore.getState().generationFor(projectId);
-  if (generation == null) {
-    throw new Error("Unlock this project to open its conversations.");
-  }
-  return readVaultJson<Conversation>(projectId, generation, CONVERSATION_KIND, conversationId);
-}
 
 export async function listLockedConversations(projectId: string): Promise<Conversation[]> {
   const generation = useVaultSessionStore.getState().generationFor(projectId);
@@ -269,15 +234,6 @@ export async function flushLockedConversationSaves(): Promise<void> {
   await Promise.all(pending.map((queue) => queue.catch(() => undefined)));
 }
 
-export async function deleteLockedConversation(
-  projectId: string,
-  conversationId: string,
-): Promise<void> {
-  const generation = useVaultSessionStore.getState().generationFor(projectId);
-  if (generation == null) return;
-  await deleteVaultRecord(projectId, generation, CONVERSATION_KIND, conversationId);
-}
-
 // ── Locked memories ─────────────────────────────────────────────────────────
 
 export async function readLockedMemories(projectId: string): Promise<MemoryRecord[]> {
@@ -332,55 +288,7 @@ export async function saveLockedMemories(
   return next;
 }
 
-export async function deleteAllLockedMemories(projectId: string): Promise<void> {
-  const generation = useVaultSessionStore.getState().generationFor(projectId);
-  if (generation == null) return;
-  const { listVaultRecords } = await import("@/lib/project-vault");
-  const existing = await listVaultRecords(projectId, generation, MEMORY_KIND);
-  for (const summary of existing) {
-    await deleteVaultRecord(projectId, generation, MEMORY_KIND, summary.id);
-  }
-}
-
 // ── Drafts ──────────────────────────────────────────────────────────────────
-
-/** Composer drafts are protected content and never go to localStorage. */
-export async function readLockedDraft(
-  projectId: string,
-  draftId: string,
-): Promise<string | null> {
-  const generation = useVaultSessionStore.getState().generationFor(projectId);
-  if (generation == null) return null;
-  const record = await readVaultJson<{ text: string }>(
-    projectId,
-    generation,
-    DRAFT_KIND,
-    draftId,
-  );
-  return record?.text ?? null;
-}
-
-export async function writeLockedDraft(
-  projectId: string,
-  draftId: string,
-  text: string,
-): Promise<void> {
-  const generation = useVaultSessionStore.getState().generationFor(projectId);
-  if (generation == null) return;
-  if (!text.trim()) {
-    await deleteVaultRecord(projectId, generation, DRAFT_KIND, draftId);
-    return;
-  }
-  await writeVaultRecord(projectId, generation, DRAFT_KIND, draftId, { text });
-}
-
-export function memoryKeyFor(projectId: string, memoryId: string): string {
-  return memoryKey(projectId, memoryId);
-}
-
-export function conversationKeyFor(projectId: string, conversationId: string): string {
-  return conversationKey(projectId, conversationId);
-}
 
 /** Clears in-memory bookkeeping when a project is forgotten or deleted. */
 export function forgetLockedProject(projectId: string): void {

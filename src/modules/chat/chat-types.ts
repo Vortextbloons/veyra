@@ -126,6 +126,7 @@ export interface ContextStats {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   firstTokenMs?: number;
+  decodeTokensPerSecond?: number;
   estimatedTokens: number;
   contextLimit: number;
   percentUsed: number;
@@ -203,10 +204,6 @@ export interface ModelInfo {
   supportsImages?: boolean;
 }
 
-// ── Request status ──────────────────────────────────────────────────────────
-
-export type RequestStatus = "idle" | "streaming" | "error";
-
 export type ModelLoadProgress = {
   phase: "unloading" | "loading" | "ready";
   /** 0–100 when available, otherwise undefined (indeterminate) */
@@ -277,12 +274,4 @@ export interface PrimarySidebarProps {
   activeNav?: string;
   onNavChange?: (id: string) => void;
   onNewChat?: () => void;
-}
-
-// ── Nav mode helpers ─────────────────────────────────────────────────────────
-
-export const CHAT_MODE_NAV_IDS = ["chat"] as const;
-
-export function isChatModeNav(navId: string): boolean {
-  return (CHAT_MODE_NAV_IDS as readonly string[]).includes(navId);
 }
