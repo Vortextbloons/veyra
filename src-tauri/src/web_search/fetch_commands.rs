@@ -4,6 +4,7 @@ use tauri::Manager;
 use tokio::sync::Semaphore;
 use tokio::time::sleep;
 
+use crate::connectivity::commands::ensure_network_access;
 use crate::web_search::fetch_cache;
 use crate::web_search::fetch_documents::{
     fetch_office_document, handle_document, is_epub_url, is_office_url, OfficeKind,
@@ -473,6 +474,7 @@ pub async fn fetch_and_extract_pages(
     batch_grace_secs: Option<u64>,
     max_attempts: Option<u32>,
 ) -> Result<Vec<FetchedPage>, String> {
+    ensure_network_access()?;
     let cache_dir = if bypass_cache.unwrap_or(false) {
         PathBuf::new()
     } else {

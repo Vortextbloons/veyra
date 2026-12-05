@@ -432,6 +432,9 @@ mod tests {
         let wrap = crypto::wrap_data_key(project_id, "pw", &kdf, &key).unwrap();
         let header = VaultHeader::new(project_id, "2026-01-01T00:00:00Z", kdf, wrap);
         write_header(&paths, &header).unwrap();
+        // The second write rotates the first into header.json.bak so recovery
+        // tests have a valid backup to fall back to.
+        write_header(&paths, &header).unwrap();
         (paths, key)
     }
 

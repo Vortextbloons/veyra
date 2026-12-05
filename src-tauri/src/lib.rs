@@ -469,7 +469,7 @@ pub fn run() {
             web_search::engine::get_search_engine_logs,
             web_search::commands::search_arxiv,
             web_search::commands::search_wikipedia,
-            web_search::commands::guarded_fetch_and_extract_pages,
+            web_search::fetch_commands::fetch_and_extract_pages,
             web_search::fetch_commands::clear_web_fetch_cache,
             web_search::fetch_commands::get_web_fetch_cache_stats,
             shared::lm_studio_setup::start_lm_studio_server,

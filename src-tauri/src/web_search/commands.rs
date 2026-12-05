@@ -1,7 +1,6 @@
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use tokio::time::sleep;
@@ -455,37 +454,6 @@ pub async fn search_wikipedia(
 
 // ── Guarded fetch command ──────────────────────────────────────────────────
 
-/// Registered in place of `fetch_commands::fetch_and_extract_pages` so the
-/// Offline kill-switch also covers the direct page-fetch path.
-#[tauri::command(rename = "fetch_and_extract_pages")]
-#[allow(clippy::too_many_arguments)]
-pub async fn guarded_fetch_and_extract_pages(
-    app: tauri::AppHandle,
-    urls: Vec<String>,
-    concurrency: usize,
-    timeout_secs: u64,
-    max_chars_per_source: usize,
-    cache_dir: PathBuf,
-    bypass_cache: Option<bool>,
-    advanced_search_bundle_enabled: Option<bool>,
-    batch_grace_secs: Option<u64>,
-    max_attempts: Option<u32>,
-) -> Result<Vec<crate::web_search::fetch_types::FetchedPage>, String> {
-    ensure_network_access()?;
-    super::fetch_commands::fetch_and_extract_pages(
-        app,
-        urls,
-        concurrency,
-        timeout_secs,
-        max_chars_per_source,
-        cache_dir,
-        bypass_cache,
-        advanced_search_bundle_enabled,
-        batch_grace_secs,
-        max_attempts,
-    )
-    .await
-}
 
 #[cfg(test)]
 mod tests {
