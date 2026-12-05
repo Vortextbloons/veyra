@@ -3,7 +3,7 @@ import type {
   EffectiveConnectivity,
 } from "@/lib/connectivity/connectivity-types";
 
-export const FEATURE_CAPABILITIES = {
+const FEATURE_CAPABILITIES = {
   chat: { requirement: "local_service" as const, label: "Chat" },
   codeExecution: {
     requirement: "none" as const,

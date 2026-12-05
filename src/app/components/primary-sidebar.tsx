@@ -6,6 +6,12 @@ const NAV: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "chat", label: "Chat", icon: MessageCircle },
 ];
 
+/** Nav-row fragments shared with the recent-chats column. */
+export const NAV_ROW_BASE =
+  "flex w-full items-center gap-2 transition-colors max-[760px]:justify-center";
+export const NAV_ROW_TEXT_ACTIVE = "text-white";
+export const NAV_ROW_TEXT_IDLE = "text-[var(--color-text-dim)] hover:text-white";
+
 export function PrimarySidebar({ activeNav, onNavChange, onNewChat, children, compact = false }: PrimarySidebarProps & { children?: ReactNode; compact?: boolean }) {
   return (
     <aside className={`primary-sidebar ${compact ? "agent-app-rail" : ""} flex h-full w-[272px] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] max-[760px]:w-[64px]`}>
@@ -35,10 +41,10 @@ export function PrimarySidebar({ activeNav, onNavChange, onNewChat, children, co
               aria-current={active ? "page" : undefined}
               aria-label={item.label}
               onClick={() => onNavChange?.(item.id)}
-              className={`relative flex min-h-10 w-full items-center gap-3 rounded-xl px-3 py-2 text-[14px] transition-colors max-[760px]:justify-center max-[760px]:px-2 ${
+              className={`relative min-h-10 gap-3 rounded-xl px-3 py-2 text-[14px] max-[760px]:px-2 ${NAV_ROW_BASE} ${
                 active
-                  ? "bg-white/[0.07] text-white"
-                  : "text-[var(--color-text-dim)] hover:bg-white/[0.025] hover:text-[var(--color-text)]"
+                  ? `bg-white/[0.07] ${NAV_ROW_TEXT_ACTIVE}`
+                  : `hover:bg-white/[0.025] ${NAV_ROW_TEXT_IDLE}`
               }`}
             >
               <item.icon className="size-[18px] shrink-0" />
@@ -48,7 +54,7 @@ export function PrimarySidebar({ activeNav, onNavChange, onNewChat, children, co
         })}
       </nav>
       <div className="mt-6 flex min-h-0 flex-1 flex-col">{children}</div>
-      <button type="button" aria-label="Settings" aria-current={activeNav === "settings" ? "page" : undefined} onClick={() => onNavChange?.("settings")} className={`m-3 flex min-h-11 shrink-0 items-center gap-3 rounded-xl px-3 text-[14px] transition-colors hover:bg-white/[0.07] max-[760px]:mx-2 max-[760px]:justify-center max-[760px]:px-2 ${activeNav === "settings" ? "bg-white/[0.07] text-white" : "text-[var(--color-text-dim)]"}`}>
+      <button type="button" aria-label="Settings" aria-current={activeNav === "settings" ? "page" : undefined} onClick={() => onNavChange?.("settings")} className={`m-3 min-h-11 shrink-0 gap-3 rounded-xl px-3 text-[14px] hover:bg-white/[0.07] max-[760px]:mx-2 max-[760px]:px-2 ${NAV_ROW_BASE} ${activeNav === "settings" ? `bg-white/[0.07] ${NAV_ROW_TEXT_ACTIVE}` : NAV_ROW_TEXT_IDLE}`}>
         <Settings className="size-[18px]" />
         <span className="max-[760px]:hidden">Settings</span>
       </button>

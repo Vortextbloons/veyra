@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import { delimiter, join } from "node:path";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { effectiveReasoningLevel, reasoningToggleState } from "@/modules/agents/agent-reasoning";
+import { effectiveReasoningLevel, reasoningToggleState } from "@/lib/reasoning-capabilities";
 import type { AgentReasoningLevel } from "@/modules/agents/agent-types";
 
 type Model = { provider: string; id: string; api: string; baseUrl: string; reasoning: boolean; levels: AgentReasoningLevel[]; thinkingLevelMap?: Record<string, string | null>; compat?: { supportsReasoningEffort?: boolean; thinkingFormat?: string } };

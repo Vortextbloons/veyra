@@ -165,15 +165,6 @@ body {
 }
 
 /* Settings fills the window; panels own their own spacing. */
-.settings-content h2 {
-  font-family: var(--font-sans);
-  font-size: 14.5px;
-  font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--color-text);
-}
-
 .settings-content h3,
 .settings-content h4 {
   letter-spacing: 0;
@@ -338,51 +329,6 @@ body {
 .artifact-document-preview.markdown-rendered td { border: 1px solid #3a3a3a; padding: 0.45rem 0.65rem; }
 .artifact-document-preview.markdown-rendered th { background: #202020; color: #fff; text-align: left; }
 .artifact-document-preview.markdown-rendered blockquote { border-left: 2px solid var(--color-accent); color: var(--color-text-dim); margin-left: 0; padding-left: 1rem; }
-
-/* Print styles */
-@media print {
-  /* Hide everything except document content */
-  .primary-sidebar,
-  .document-list-panel,
-  .ai-assist-panel,
-  .document-toolbar,
-  .doc-editor-header,
-  .bottom-bar {
-    display: none !important;
-  }
-
-  /* Show editor content */
-  .split-editor {
-    display: block !important;
-  }
-
-  .markdown-preview {
-    display: block !important;
-    width: 100% !important;
-  }
-
-  /* Clean typography for print */
-  body {
-    font-size: 12pt;
-    color: black;
-    background: white;
-  }
-
-  h1, h2, h3 {
-    page-break-after: avoid;
-  }
-
-  pre, blockquote {
-    page-break-inside: avoid;
-  }
-
-  /* Remove dark theme colors for print */
-  * {
-    color: black !important;
-    background: white !important;
-    border-color: #ccc !important;
-  }
-}
 
 /* The native range remains the interaction and accessibility layer. Its thumb is
    hidden so the visible thumb can be positioned by the component and eased. */

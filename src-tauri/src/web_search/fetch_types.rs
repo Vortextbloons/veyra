@@ -14,8 +14,6 @@ pub struct FetchedPage {
     pub source_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extraction_method: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub char_count: Option<usize>,
 }
 
 pub const USER_AGENT: &str =

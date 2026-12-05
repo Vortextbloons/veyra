@@ -10,9 +10,9 @@ export const MEMORY_SCOPE_PERSONAL = "personal";
 /** Mirrors the encrypted store's per-fact limit so the UI can enforce it before saving. */
 export const MAX_MEMORY_FACT_LENGTH = 500;
 
-export const PERSONAL_SCOPE_RAIL = "bg-[var(--color-accent)]/80";
+const PERSONAL_SCOPE_RAIL = "bg-[var(--color-accent)]/80";
 
-export const PROJECT_SCOPE_RAILS: Record<string, string> = {
+const PROJECT_SCOPE_RAILS: Record<string, string> = {
   indigo: "bg-indigo-400/80",
   violet: "bg-violet-400/80",
   blue: "bg-blue-400/80",
@@ -38,7 +38,7 @@ const TIMESTAMP_FORMAT = new Intl.DateTimeFormat(undefined, {
 
 export type MemoryScopeFilter = "all" | "personal" | `project:${string}`;
 
-export type MemoryScopeGroup = {
+type MemoryScopeGroup = {
   key: string;
   label: string;
   description: string;
@@ -46,7 +46,7 @@ export type MemoryScopeGroup = {
   records: MemoryRecord[];
 };
 
-export type MemoryProjectLookup = (projectId: string) => { name: string; color?: string } | undefined;
+type MemoryProjectLookup = (projectId: string) => { name: string; color?: string } | undefined;
 
 export function projectScopeFilter(projectId: string): MemoryScopeFilter {
   return `project:${projectId}`;
@@ -84,7 +84,7 @@ export function memoryProvenance(record: MemoryRecord): MemoryProvenance {
   };
 }
 
-export type MemoryRetryDeps = {
+type MemoryRetryDeps = {
   initialize: () => Promise<void>;
   retrySave: () => Promise<void>;
   /** Current store failure, read after the reload attempt. */

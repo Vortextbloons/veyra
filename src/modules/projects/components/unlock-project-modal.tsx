@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Loader2, Lock } from "lucide-react";
 import { DialogSurface } from "@/components/dialog-surface";
 import { useProjectStore } from "../project-store";
@@ -68,7 +67,7 @@ export function UnlockProjectModal({
     }
   }, [absorb, busy, onClose, onUnlocked, password, projectId, unlock]);
 
-  return createPortal(
+  return (
     <DialogSurface
       onClose={close}
       closeOnBackdrop={false}
@@ -132,7 +131,6 @@ export function UnlockProjectModal({
           </button>
         </div>
       </form>
-    </DialogSurface>,
-    document.body,
+    </DialogSurface>
   );
 }

@@ -5,7 +5,7 @@ import type { MessageAttachment } from "@/lib/message-attachments";
 import { useChatStore } from "@/stores/chat-store";
 import { useAgentStore } from "@/modules/agents/agent-store";
 import { useProviderStore } from "@/stores/provider-store";
-import { reasoningModelKey } from "@/modules/agents/agent-reasoning";
+import { reasoningModelKey } from "@/lib/reasoning-capabilities";
 import { useSettingsStore } from "@/stores/settings-store";
 import { filterAttachments } from "@/hooks/use-chat-attachments";
 import type { SkillInvocation } from "@/modules/extensions/extension-types";

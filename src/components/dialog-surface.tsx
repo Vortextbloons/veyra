@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 type DialogSurfaceProps = {
   open?: boolean;
@@ -8,6 +9,8 @@ type DialogSurfaceProps = {
   panelClassName?: string;
   ariaLabel?: string;
   ariaLabelledBy?: string;
+  /** Portals the overlay to `document.body` so it escapes clipping containers. */
+  portal?: boolean;
   children: ReactNode;
 };
 
@@ -22,6 +25,7 @@ export function DialogSurface({
   panelClassName = "relative",
   ariaLabel,
   ariaLabelledBy,
+  portal = true,
   children,
 }: DialogSurfaceProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -75,7 +79,7 @@ export function DialogSurface({
 
   if (!open) return null;
 
-  return (
+  const surface = (
     <div
       className={overlayClassName}
       onClick={(event) => {
@@ -98,4 +102,6 @@ export function DialogSurface({
       </div>
     </div>
   );
+
+  return portal ? createPortal(surface, document.body) : surface;
 }

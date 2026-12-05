@@ -94,14 +94,10 @@ function searchCacheKey(query: string, options: RunSearchOptions, request: Searc
 
 export async function runSearch(
   query: string,
-  options: RunSearchOptions | AbortSignal | undefined = {},
+  options: RunSearchOptions = {},
 ): Promise<SearchContextBundle> {
-  const opts: RunSearchOptions =
-    options && typeof (options as AbortSignal).aborted !== "undefined"
-      ? { signal: options as AbortSignal }
-      : (options as RunSearchOptions) ?? {};
-  const { signal, projectId } = opts;
-  const request = opts.request ?? { query };
+  const { signal, projectId } = options;
+  const request = options.request ?? { query };
 
   assertActive(signal);
 
@@ -109,7 +105,7 @@ export async function runSearch(
     throw new Error("Web search is unavailable in Offline mode.");
   }
 
-  const cacheKey = searchCacheKey(query, opts, request);
+  const cacheKey = searchCacheKey(query, options, request);
   const existing = inFlightSearches.get(cacheKey);
   if (existing) return existing;
 
@@ -293,7 +289,6 @@ export async function runSearch(
           error_reason: p.error_reason,
           source_type: p.source_type,
           extraction_method: p.extraction_method,
-          char_count: p.char_count,
         }));
       } catch (error) {
         fetchFailed = true;
@@ -358,7 +353,6 @@ export async function runSearch(
             status: page.status,
             ...(page.error_reason ? { error_reason: page.error_reason } : {}),
             ...(page.extraction_method ? { extraction_method: page.extraction_method } : {}),
-            ...(page.char_count != null ? { char_count: page.char_count } : {}),
             ...(page.source_type ? { source_type: page.source_type } : {}),
           }
         : undefined;

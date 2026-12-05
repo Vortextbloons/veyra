@@ -305,31 +305,6 @@ export function buildSkillPromptBlock(invocations: SkillInvocation[]): string {
     .join("\n\n");
 }
 
-/**
- * Resolves the skills for one request from current library content. Chat-scoped
- * skills are always included; the turn list is what the composer selected.
- * A disabled skill is skipped so the feature flag and per-skill switch hold.
- */
-export function resolveSkillInvocations(options: {
-  skills: SkillRecord[];
-  chatSkillIds: string[];
-  turnSkillIds?: string[];
-  skillsEnabled: boolean;
-}): SkillInvocation[] {
-  if (!options.skillsEnabled) return [];
-  const byId = new Map(options.skills.filter((skill) => skill.enabled).map((skill) => [skill.id, skill]));
-  const invocations: SkillInvocation[] = [];
-  for (const id of options.chatSkillIds) {
-    const skill = byId.get(id);
-    if (skill) invocations.push(buildSkillInvocation(skill, "chat"));
-  }
-  for (const id of options.turnSkillIds ?? []) {
-    const skill = byId.get(id);
-    if (skill && !invocations.some((item) => item.id === id)) invocations.push(buildSkillInvocation(skill, "turn"));
-  }
-  return invocations;
-}
-
 /** Turns a legacy workflow into a standalone skill draft. */
 export function workflowToSkillDraft(skill: SkillRecord, workflowId: string): SkillDraft | undefined {
   const workflow = skill.legacyWorkflows?.find((item) => item.id === workflowId);

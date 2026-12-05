@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { Loader2, Lock, ShieldAlert } from "lucide-react";
 import { DialogSurface } from "@/components/dialog-surface";
 import { useProjectStore } from "../project-store";
@@ -73,7 +72,7 @@ export function EnableProjectLockModal({
     }
   }, [acknowledged, busy, confirmation, onClose, password, project.id, tooShort]);
 
-  return createPortal(
+  return (
     <DialogSurface
       onClose={close}
       ariaLabel="Lock project with a password"
@@ -212,7 +211,6 @@ export function EnableProjectLockModal({
           </div>
         </div>
       </form>
-    </DialogSurface>,
-    document.body,
+    </DialogSurface>
   );
 }

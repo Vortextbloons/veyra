@@ -157,6 +157,7 @@ describe("conversation-storage recovery", () => {
   beforeEach(() => {
     mocks.primary = null;
     mocks.backup = null;
+    mocks.indexPrimary = null;
     mocks.saveFails = false;
     vi.resetModules();
   });
@@ -165,7 +166,7 @@ describe("conversation-storage recovery", () => {
     mocks.primary = "{not-json";
     const storage = await import("@/lib/conversation-storage");
 
-    await expect(storage.loadConversationSnapshot()).rejects.toThrow(
+    await expect(storage.loadConversationIndex()).rejects.toThrow(
       "could not decrypt or validate any copy",
     );
     expect(storage.getConversationStorageIssue()).toMatchObject({
@@ -178,12 +179,9 @@ describe("conversation-storage recovery", () => {
     mocks.backup = await encryptedSnapshot(42);
     const storage = await import("@/lib/conversation-storage");
 
-    await expect(storage.loadConversationSnapshot()).resolves.toEqual([
-      expect.objectContaining({ id: "conversation-1", title: "Recovered" }),
-    ]);
-    expect(storage.getConversationStorageIssue()).toMatchObject({
-      severity: "warning",
-      message: expect.stringContaining("backup"),
+    await expect(storage.loadConversationIndex()).resolves.toMatchObject({
+      entries: [expect.objectContaining({ id: "conversation-1", title: "Recovered" })],
+      importedLegacy: true,
     });
   });
 
@@ -191,16 +189,17 @@ describe("conversation-storage recovery", () => {
     mocks.primary = await legacyEncryptedSnapshot();
     const storage = await import("@/lib/conversation-storage");
 
-    await expect(storage.loadConversationSnapshot()).resolves.toEqual([
-      expect.objectContaining({ id: "legacy-conversation", title: "Legacy" }),
-    ]);
+    await expect(storage.loadConversationIndex()).resolves.toMatchObject({
+      entries: [expect.objectContaining({ id: "legacy-conversation", title: "Legacy" })],
+      importedLegacy: true,
+    });
   });
 
   it("surfaces a save failure when neither primary nor emergency storage works", async () => {
     mocks.saveFails = true;
     const storage = await import("@/lib/conversation-storage");
 
-    void storage.saveConversationSnapshot([]);
+    void storage.saveConversationIndex([]);
     await storage.flushConversationSave();
 
     expect(storage.getConversationStorageIssue()).toMatchObject({

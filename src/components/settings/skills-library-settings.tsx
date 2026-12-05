@@ -18,6 +18,7 @@ import {
   SettingsRows,
   SettingsSectionPane,
   SettingRow,
+  StatusPill,
   settingsButtonClass,
   settingsIconButtonClass,
   settingsPrimaryButtonClass,
@@ -201,13 +202,13 @@ export function SkillsLibrarySettings({ activeSection = "library" }: { activeSec
                           type="button"
                           onClick={() => setSkillEnabled(skill.id, !skill.enabled)}
                           aria-pressed={skill.enabled}
-                          className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11.5px] transition-colors ${
-                            skill.enabled
-                              ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-                              : "border-[var(--color-border)] text-[var(--color-text-dim)] hover:text-white"
-                          }`}
+                          className="shrink-0 transition-[filter]"
                         >
-                          {skill.enabled ? "Enabled" : "Disabled"}
+                          <StatusPill
+                            tone={skill.enabled ? "success" : "neutral"}
+                            label={skill.enabled ? "Enabled" : "Disabled"}
+                            showDot={false}
+                          />
                         </button>
                         {pendingDelete === skill.id ? (
                           <span className="flex items-center gap-1">

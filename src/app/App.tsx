@@ -1,7 +1,6 @@
 import { StartupScreen } from "@/app/components/startup-screen";
 import { refreshPiModelCatalog } from "@/lib/reasoning-capabilities";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { TitleBar } from "@/app/components/title-bar";
 import { PrimarySidebar } from "@/app/components/primary-sidebar";
 import { RecentChats } from "@/components/recent-chats";
@@ -313,8 +312,7 @@ function App() {
           />
         )}
       </div>
-      {activeNav === "settings" &&
-        createPortal(
+      {activeNav === "settings" && (
           <DialogSurface
             open
             onClose={closeSettings}
@@ -325,9 +323,8 @@ function App() {
             <Suspense fallback={null}>
               <SettingsPage section={settingsSection} onClose={closeSettings} />
             </Suspense>
-          </DialogSurface>,
-          document.body,
-        )}
+          </DialogSurface>
+      )}
     </div>
   );
 }

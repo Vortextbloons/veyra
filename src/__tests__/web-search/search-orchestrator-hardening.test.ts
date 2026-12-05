@@ -260,7 +260,6 @@ describe("search orchestration hardening", () => {
       error_reason: null,
       source_type: "webpage",
       extraction_method: "readability",
-      char_count: 3600,
     }]);
     const bundle = await runSearch("q");
     const block = bundle.contextBlock ?? "";
@@ -278,7 +277,6 @@ describe("search orchestration hardening", () => {
       error_reason: null,
       source_type: null,
       extraction_method: null,
-      char_count: 180,
     }]);
     const block = (await runSearch("q")).contextBlock ?? "";
     const opening = block.match(/^<veyra_web_search_([a-f0-9]+)>/);
@@ -302,14 +300,12 @@ describe("search orchestration hardening", () => {
       error_reason: null,
       source_type: "webpage",
       extraction_method: "readability",
-      char_count: 1234,
     }]);
     const fetched = await runSearch("q");
     expect(fetched.sources[0]?.fetch).toMatchObject({
       status: "ok",
       source_type: "webpage",
       extraction_method: "readability",
-      char_count: 1234,
     });
 
     mocks.engine.mockResolvedValue([

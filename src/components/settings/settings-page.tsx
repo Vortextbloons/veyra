@@ -61,7 +61,6 @@ export const PAGES: Record<PageId, PageMeta> = {
     sections: [
       { id: "instructions", label: "Instructions" },
       { id: "new-chats", label: "New chats" },
-      { id: "advanced", label: "Advanced" },
     ],
   },
   tools: {
@@ -100,6 +99,14 @@ export const PAGES: Record<PageId, PageMeta> = {
 
 const TABS: SettingsTab[] = ["app", "models", "chat", "tools", "privacy"];
 
+/** Which tab a deep link opens on, including the standalone skills page. */
+const INITIAL_TAB_BY_SECTION: Record<SettingsSection, SettingsTab> = {
+  main: "app",
+  skills: "app",
+  tools: "tools",
+  chat: "chat",
+};
+
 export function SettingsPage({
   section = "main",
   onClose,
@@ -107,9 +114,7 @@ export function SettingsPage({
   section?: SettingsSection;
   onClose?: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>(
-    section === "tools" ? "tools" : section === "chat" ? "chat" : "app",
-  );
+  const [activeTab, setActiveTab] = useState<SettingsTab>(INITIAL_TAB_BY_SECTION[section]);
   // Keep the last section chosen on each page so switching pages and back does
   // not drop the user at the top of a long page.
   const [activeSections, setActiveSections] = useState<Record<string, string>>({});

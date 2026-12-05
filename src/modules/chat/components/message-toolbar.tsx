@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Copy,
   GitFork,
@@ -6,6 +7,7 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
+import { ConfirmDangerModal } from "@/components/confirm-danger-modal";
 
 type MessageToolbarProps = {
   isUser: boolean;
@@ -56,11 +58,7 @@ export function MessageToolbar({
   onFork,
   onDelete,
 }: MessageToolbarProps) {
-  const handleDelete = () => {
-    if (window.confirm("Delete this message? This cannot be undone.")) {
-      onDelete?.();
-    }
-  };
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
     <div
@@ -97,9 +95,20 @@ export function MessageToolbar({
       <ToolbarButton label="Fork" onClick={onFork} disabled={isStreaming}>
         <GitFork className="size-3.5" />
       </ToolbarButton>
-      <ToolbarButton label="Delete" onClick={onDelete ? handleDelete : undefined} disabled={isStreaming}>
+      <ToolbarButton label="Delete" onClick={onDelete ? () => setConfirmDelete(true) : undefined} disabled={isStreaming}>
         <Trash2 className="size-3.5" />
       </ToolbarButton>
+      <ConfirmDangerModal
+        open={confirmDelete}
+        title="Delete this message?"
+        description="This cannot be undone."
+        confirmLabel="Delete"
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() => {
+          onDelete?.();
+          setConfirmDelete(false);
+        }}
+      />
     </div>
   );
 }

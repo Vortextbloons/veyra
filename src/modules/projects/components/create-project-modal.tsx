@@ -1,5 +1,4 @@
 import { useCallback, useState } from "react";
-import { createPortal } from "react-dom";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Loader2 } from "lucide-react";
 import { DialogSurface } from "@/components/dialog-surface";
@@ -24,7 +23,7 @@ export function CreateProjectModal({ onClose, onCreated }: { onClose: () => void
       }
     } catch (cause) { setError(String(cause)); }
   };
-  return createPortal(<DialogSurface onClose={close} ariaLabel="Create project" panelClassName="w-[460px] max-w-[calc(100vw-32px)] max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-panel)] p-6 shadow-2xl">
+  return <DialogSurface onClose={close} ariaLabel="Create project" panelClassName="w-[460px] max-w-[calc(100vw-32px)] max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-panel)] p-6 shadow-2xl">
     <h2 className="text-base font-semibold text-white">Create project</h2>
     <p className="mt-1 text-xs text-[var(--color-text-dim)]">Keep related chats, files, and instructions together.</p>
     <form className="mt-5 space-y-4" onSubmit={(event) => {
@@ -47,5 +46,5 @@ export function CreateProjectModal({ onClose, onCreated }: { onClose: () => void
       {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
       <div className="flex justify-end gap-2 border-t border-[var(--color-border)] pt-4"><button type="button" onClick={close} disabled={busy} className="rounded-lg px-3 py-2 text-xs text-[var(--color-text-dim)] hover:bg-white/5">Cancel</button><button type="submit" disabled={busy || !name.trim()} className="flex items-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 py-2 text-xs font-medium text-white disabled:opacity-50">{busy && <Loader2 size={14} className="animate-spin" />}{busy ? "Creating..." : "Create project"}</button></div>
     </form>
-  </DialogSurface>, document.body);
+  </DialogSurface>;
 }

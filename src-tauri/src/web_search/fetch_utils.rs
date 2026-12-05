@@ -219,7 +219,7 @@ pub(crate) fn make_error_page(
     };
     let entry = fetch_cache::CachedEntry {
         url: url.to_string(),
-        fetched_at_unix: fetch_cache::now_unix_static(),
+        fetched_at_unix: fetch_cache::now_unix(),
         ttl_secs,
         status: status.to_string(),
         title: None,
@@ -243,7 +243,6 @@ pub(crate) fn transient_error_page(url: &str, status: &str, reason: &str) -> Fet
         error_reason: Some(reason.to_string()),
         source_type: None,
         extraction_method: None,
-        char_count: None,
     }
 }
 

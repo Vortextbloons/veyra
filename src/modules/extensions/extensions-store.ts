@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { CapabilityGrant, ExtensionDiagnostic, McpServerRecord, ProjectExtensionPolicy } from "./extension-types";
+import type { CapabilityGrant, ExtensionDiagnostic, McpServerRecord } from "./extension-types";
 import { stashLegacySkills } from "./skills-migration";
 
 /**
@@ -13,7 +13,6 @@ type ExtensionsStore = {
   mcpServers: McpServerRecord[];
   grants: CapabilityGrant[];
   diagnostics: ExtensionDiagnostic[];
-  policies: Record<string, ProjectExtensionPolicy>;
   chatDisabledMcpServerIds: Record<string, string[]>;
   chatEnabledMcpServerIds: Record<string, string[]>;
   saveMcpServer: (server: McpServerRecord) => void;
@@ -24,13 +23,8 @@ type ExtensionsStore = {
   consumeGrant: (id: string) => void;
   addDiagnostic: (diagnostic: Omit<ExtensionDiagnostic, "id" | "createdAt">) => void;
   clearDiagnostics: (source?: string) => void;
-  setProjectPolicy: (projectId: string, policy: Partial<ProjectExtensionPolicy>) => void;
   setFeatureFlag: (flag: "mcp" | "stdio" | "streamableHttp", enabled: boolean) => void;
   setChatMcpEnabled: (chatId: string, serverId: string, enabled: boolean) => void;
-};
-
-const DEFAULT_POLICY: ProjectExtensionPolicy = {
-  enabledSkillIds: [], enabledMcpServerIds: [], disabledCapabilityIds: [],
 };
 
 function fingerprint(result: { tools?: unknown[]; resources?: unknown[]; prompts?: unknown[] }): string {
@@ -53,10 +47,6 @@ export function findCapabilityGrant(grants: CapabilityGrant[], input: { serverId
   return applicable.find((grant) => grant.decision === "allow");
 }
 
-export function hasCapabilityGrant(grants: CapabilityGrant[], input: { serverId: string; capabilityId: string; projectId?: string; chatId?: string; capabilityFingerprint?: string }): boolean {
-  return Boolean(findCapabilityGrant(grants, input));
-}
-
 export function isMcpEnabledForChat(server: McpServerRecord, disabledIds: string[] | undefined, enabledIds: string[] | undefined): boolean {
   if (disabledIds?.includes(server.id)) return false;
   return server.enabled || Boolean(enabledIds?.includes(server.id));
@@ -64,7 +54,7 @@ export function isMcpEnabledForChat(server: McpServerRecord, disabledIds: string
 
 export const useExtensionsStore = create<ExtensionsStore>()(persist((set) => ({
   featureFlags: { mcp: true, stdio: true, streamableHttp: true },
-  mcpServers: [], grants: [], diagnostics: [], policies: {}, chatDisabledMcpServerIds: {}, chatEnabledMcpServerIds: {},
+  mcpServers: [], grants: [], diagnostics: [], chatDisabledMcpServerIds: {}, chatEnabledMcpServerIds: {},
   saveMcpServer: (server) => set((state) => ({ mcpServers: state.mcpServers.some((item) => item.id === server.id) ? state.mcpServers.map((item) => item.id === server.id ? server : item) : [...state.mcpServers, server] })),
   removeMcpServer: (id) => set((state) => ({ mcpServers: state.mcpServers.filter((server) => server.id !== id), grants: state.grants.filter((grant) => grant.serverId !== id) })),
   setMcpDiscovery: (id, result) => set((state) => {
@@ -83,7 +73,6 @@ export const useExtensionsStore = create<ExtensionsStore>()(persist((set) => ({
   consumeGrant: (id) => set((state) => ({ grants: state.grants.map((grant) => grant.id !== id || grant.usesRemaining === undefined ? grant : grant.usesRemaining <= 1 ? { ...grant, usesRemaining: 0, revokedAt: new Date().toISOString() } : { ...grant, usesRemaining: grant.usesRemaining - 1 }) })),
   addDiagnostic: (diagnostic) => set((state) => ({ diagnostics: [...state.diagnostics.slice(-199), { ...diagnostic, id: crypto.randomUUID(), createdAt: new Date().toISOString() }] })),
   clearDiagnostics: (source) => set((state) => ({ diagnostics: source ? state.diagnostics.filter((item) => item.source !== source) : [] })),
-  setProjectPolicy: (projectId, update) => set((state) => ({ policies: { ...state.policies, [projectId]: { ...(state.policies[projectId] ?? DEFAULT_POLICY), ...update } } })),
   setFeatureFlag: (flag, enabled) => set((state) => ({ featureFlags: { ...state.featureFlags, [flag]: enabled } })),
   setChatMcpEnabled: (chatId, serverId, enabled) => set((state) => {
     const disabled = state.chatDisabledMcpServerIds[chatId] ?? [];
@@ -109,7 +98,6 @@ export const useExtensionsStore = create<ExtensionsStore>()(persist((set) => ({
       mcpServers: Array.isArray(state.mcpServers) ? state.mcpServers : [],
       grants: Array.isArray(state.grants) ? state.grants : [],
       diagnostics: Array.isArray(state.diagnostics) ? state.diagnostics : [],
-      policies: state.policies && typeof state.policies === "object" ? state.policies : {},
       chatDisabledMcpServerIds: state.chatDisabledMcpServerIds && typeof state.chatDisabledMcpServerIds === "object" ? state.chatDisabledMcpServerIds : {},
       chatEnabledMcpServerIds: state.chatEnabledMcpServerIds && typeof state.chatEnabledMcpServerIds === "object" ? state.chatEnabledMcpServerIds : {},
     } as Partial<ExtensionsStore>;

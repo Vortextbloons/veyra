@@ -67,7 +67,6 @@ describe("host tool permission gate", () => {
     usePermissionStore.setState({ chatPermissionModes: {}, pending: [], history: [] });
     useExtensionsStore.setState({
       mcpServers: [],
-      policies: {},
       grants: [],
       featureFlags: { mcp: true, stdio: true, streamableHttp: true },
       chatDisabledMcpServerIds: {},

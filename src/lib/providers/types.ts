@@ -17,8 +17,6 @@ export type ProviderToolDefinition = {
   };
 };
 
-export type ProviderCompleteContext = Record<string, never>;
-
 export type ProviderChatOptions = {
   messages: ChatMessage[];
   model: string;
@@ -39,7 +37,7 @@ export type ProviderChatOptions = {
   onReasoningChunk?: (content: string, done: boolean) => void;
   onModelLoadProgress?: (phase: string, percent?: number) => void;
   onToolCallDetected?: (call: Pick<ProviderToolCall, "id" | "name">) => void;
-  onComplete?: (result: LmChatCompleteResult, context?: ProviderCompleteContext) => void;
+  onComplete?: (result: LmChatCompleteResult) => void;
   onError: (error: string) => void;
 };
 

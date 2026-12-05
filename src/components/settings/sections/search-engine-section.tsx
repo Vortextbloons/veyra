@@ -1,6 +1,6 @@
 import { FileText, RefreshCw, Search } from "lucide-react";
 import type { SearchEngineStatus } from "@/modules/web-search/tauri-commands";
-import { SettingsCard, settingsButtonClass } from "../settings-ui";
+import { SettingsCard, StatusPill, type StatusTone, settingsButtonClass } from "../settings-ui";
 
 interface SearchEngineSectionProps {
   engineStatus: SearchEngineStatus | null;
@@ -25,16 +25,16 @@ function statusLabel(status: SearchEngineStatus | null): string {
   }
 }
 
-function statusTone(status: SearchEngineStatus | null): string {
+function statusTone(status: SearchEngineStatus | null): StatusTone {
   switch (status?.state) {
     case "ready":
-      return "border-emerald-500/25 bg-emerald-500/10 text-emerald-300";
+      return "success";
     case "starting":
-      return "border-amber-500/25 bg-amber-500/10 text-amber-200";
+      return "warning";
     case "failed":
-      return "border-red-500/25 bg-red-500/10 text-red-300";
+      return "danger";
     default:
-      return "border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-dim)]";
+      return "neutral";
   }
 }
 
@@ -71,11 +71,7 @@ export function SearchEngineCard({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[13.5px] font-medium text-white">DonSeTch</span>
-              <span
-                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusTone(engineStatus)}`}
-              >
-                {statusLabel(engineStatus)}
-              </span>
+              <StatusPill tone={statusTone(engineStatus)} label={statusLabel(engineStatus)} />
               {engineStatus?.version && engineStatus.version !== "unknown" && (
                 <span className="font-mono text-[11px] text-[var(--color-text-dim)]">
                   v{engineStatus.version}

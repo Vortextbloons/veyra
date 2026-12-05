@@ -89,7 +89,7 @@ export function ChatPanel({
         supportsImages={supportsImages ?? context.supportsImages} composerTextClass={sidebarsCollapsed ? "text-[14.5px]" : "text-[14px]"}
         webSearchEnabled={webSearchEnabled} onWebSearchChange={onWebSearchChange}
         webSearchDisabled={webSearchDisabled} webSearchDisabledReason={webSearchDisabledReason}
-        contextIndicator={<ContextMeterButton stats={meterStats} />}
+        contextIndicator={<ContextMeterButton stats={meterStats} sessionId={activeAgentSessionId ?? undefined} />}
         selectorControls={<>
           <ProviderSelector value={selectedProvider} providers={providers} onChange={onProviderChange} connectionPhase={providerConnectionPhase} onReconnect={(id) => onProviderReconnect?.(id)} onStartServer={(id) => onProviderStartServer?.(id)} />
           <ModelSelector value={selectedModel} models={selectorModels} onChange={onModelChange} onToggleFavorite={onToggleFavorite} />

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronRight, RefreshCw } from "lucide-react";
+import { Toggle } from "@/components/toggle";
 import {
   REASONING_LEVEL_LABELS,
   type ReasoningControl,
@@ -297,24 +298,13 @@ export function ReasoningSlider({
             {canToggle && (
               <div className="mt-2.5 flex items-center justify-between rounded-lg bg-white/[0.04] px-2.5 py-1.5">
                 <span className="text-[11.5px] text-[var(--color-text)]">Reasoning</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={enabled}
-                  aria-label="Reasoning"
+                <Toggle
+                  on={enabled}
+                  onChange={toggle}
+                  ariaLabel="Reasoning"
                   disabled={disabled}
-                  onClick={toggle}
-                  className={`h-4 w-7 shrink-0 rounded-full p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    enabled ? "bg-[var(--color-accent)]" : "bg-white/15"
-                  }`}
-                >
-                  <span
-                    aria-hidden
-                    className={`block size-3 rounded-full bg-white shadow-sm transition-transform ${
-                      enabled ? "translate-x-3" : ""
-                    }`}
-                  />
-                </button>
+                  size="sm"
+                />
               </div>
             )}
 

@@ -1,6 +1,6 @@
 import type { ProviderChatOptions } from "@/lib/providers/types";
 import type { LmChatCompleteResult, StreamState } from "@/lib/lm-studio-types";
-import { runLmStudioBackground, runLmStudioExclusive } from "@/lib/lm-studio-session";
+import { runLmStudioExclusive } from "@/lib/lm-studio-session";
 import { withFetchTimeout } from "@/lib/abort-utils";
 import { readV1SseStream } from "@/lib/lm-studio-sse";
 import { buildMessagePerformance } from "@/lib/performance";
@@ -21,15 +21,11 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 export type LmStudioChatOptions = Omit<ProviderChatOptions, "onComplete"> & {
   baseUrl?: string;
   store?: boolean;
-  background?: boolean;
   onComplete?: (result: LmChatCompleteResult) => void;
 };
 
 export async function sendLmStudioChat(options: LmStudioChatOptions): Promise<void> {
   const run = () => sendLmStudioChatImpl(options);
-  if (options.background) {
-    return runLmStudioBackground(run);
-  }
   return runLmStudioExclusive(run);
 }
 

@@ -282,7 +282,6 @@ pub(crate) async fn handle_qwen_ai_blog(
                 error_reason: None,
                 source_type: Some("webpage".into()),
                 extraction_method: Some("qwen_api".into()),
-                char_count: None,
             };
         }
     }
@@ -342,7 +341,7 @@ pub(crate) async fn handle_qwen_ai_blog(
 
     let entry = fetch_cache::CachedEntry {
         url: url.to_string(),
-        fetched_at_unix: fetch_cache::now_unix_static(),
+        fetched_at_unix: fetch_cache::now_unix(),
         ttl_secs: YOUTUBE_CACHE_TTL_SECS,
         status: "ok".into(),
         title: Some(title.clone()),
@@ -362,7 +361,6 @@ pub(crate) async fn handle_qwen_ai_blog(
         error_reason: None,
         source_type: Some("webpage".into()),
         extraction_method: Some("qwen_api".into()),
-        char_count: None,
     }
 }
 

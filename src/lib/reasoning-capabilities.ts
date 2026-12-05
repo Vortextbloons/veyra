@@ -91,8 +91,6 @@ export function fallbackModelReasoning(
 }
 
 const cache = new Map<string, { at: number; value: Promise<ModelReasoning> }>();
-const knownControls = new Map<string, ReasoningControl>();
-const knownLevels = new Map<string, ReasoningLevel[]>();
 const CACHE_TTL_MS = 120_000;
 
 export function invalidateReasoningCache(): void {
@@ -100,19 +98,16 @@ export function invalidateReasoningCache(): void {
 }
 
 /**
- * Record capabilities resolved from a provider's own API rather than Pi. Normal
- * chat talks to the endpoint directly, so the endpoint's report is authoritative
- * and must also drive request building.
+ * Normalizes capabilities resolved from a provider's own API rather than Pi.
+ * Normal chat talks to the endpoint directly, so the endpoint's report is
+ * authoritative and must also drive request building.
  */
 export function rememberReasoningCapabilities(
-  key: string,
-  control: ReasoningControl,
+  _key: string,
+  _control: ReasoningControl,
   levels: readonly string[],
 ): ReasoningLevel[] {
-  const normalized = normalizeReasoningLevels(levels);
-  knownControls.set(key, control);
-  knownLevels.set(key, normalized);
-  return normalized;
+  return normalizeReasoningLevels(levels);
 }
 
 /**
@@ -137,10 +132,7 @@ export function inspectModelReasoning(
     .then((result) => {
       const levels = normalizeReasoningLevels(result.levels);
       const control: ReasoningControl = result.control ?? "unknown";
-      if (result.known) {
-        knownControls.set(key, control);
-        knownLevels.set(key, levels);
-      } else if (cache.get(key)?.value === value) {
+      if (!result.known && cache.get(key)?.value === value) {
         cache.delete(key);
       }
       return {

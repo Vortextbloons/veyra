@@ -37,14 +37,12 @@ export function ChatExtensionsSettings() {
   const addChatSkill = useSkillsStore((state) => state.addChatSkill);
   const removeChatSkill = useSkillsStore((state) => state.removeChatSkill);
   const mcpEnabled = useExtensionsStore((state) => state.featureFlags.mcp);
-  const policies = useExtensionsStore((state) => state.policies);
   const servers = useExtensionsStore((state) => state.mcpServers);
   const disabledMcpIds = useExtensionsStore((state) => state.chatDisabledMcpServerIds[chatId]);
   const enabledMcpIds = useExtensionsStore((state) => state.chatEnabledMcpServerIds[chatId]);
   const setChatMcpEnabled = useExtensionsStore((state) => state.setChatMcpEnabled);
-  const projectPolicy = projectId ? policies[projectId] : undefined;
   const availableSkills = skillsEnabled
-    ? library.filter((skill) => skill.enabled && (!projectId || !projectPolicy || projectPolicy.enabledSkillIds.length === 0 || projectPolicy.enabledSkillIds.includes(skill.id)))
+    ? library.filter((skill) => skill.enabled)
     : [];
   const pinned = chatSkillIds.flatMap((id) => availableSkills.filter((skill) => skill.id === id));
   const availableServers = servers.filter((server) => server.health === "ready" && (!projectId || server.projectIds.length === 0 || server.projectIds.includes(projectId)));

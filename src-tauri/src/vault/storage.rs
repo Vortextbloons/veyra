@@ -5,7 +5,6 @@
 //!   header.json                 KDF parameters + wrapped data key (no plaintext)
 //!   records/<kind>/<id>.vrec    one file per encrypted record
 //!   records/<kind>/<id>.vrec.bak
-//!   attachments/<blobId>.vblob  encrypted imported copies (never linked originals)
 //!   commit.log                  last committed generation (opaque)
 //! ```
 //!
@@ -146,15 +145,6 @@ impl VaultPaths {
         )))
     }
 
-    pub fn blob_dir(&self) -> PathBuf {
-        self.root.join("attachments")
-    }
-
-    pub fn blob(&self, id: &str) -> Result<PathBuf, String> {
-        validate_component(id, "blob id")?;
-        Ok(self.blob_dir().join(format!("{id}.vblob")))
-    }
-
     pub fn ensure_layout(&self) -> Result<(), String> {
         fs::create_dir_all(&self.root).map_err(|e| format!("Could not create the vault folder: {e}"))?;
         for kind in [
@@ -171,8 +161,6 @@ impl VaultPaths {
             fs::create_dir_all(&dir)
                 .map_err(|e| format!("Could not create the vault record folder: {e}"))?;
         }
-        fs::create_dir_all(self.blob_dir())
-            .map_err(|e| format!("Could not create the vault attachment folder: {e}"))?;
         Ok(())
     }
 }
@@ -220,14 +208,6 @@ pub fn write_header(paths: &VaultPaths, header: &VaultHeader) -> Result<(), Stri
     let json = serde_json::to_vec_pretty(header)
         .map_err(|e| format!("Could not serialize the vault header: {e}"))?;
     atomic_write(&paths.header(), &json, true)
-}
-
-pub fn read_header(paths: &VaultPaths) -> Result<VaultHeader, String> {
-    let raw = fs::read_to_string(paths.header()).map_err(|_| {
-        "This project is marked as locked but its vault header is missing. The data cannot be opened."
-            .to_string()
-    })?;
-    parse_header(&raw)
 }
 
 /// Reads a header from either the primary or the rotated backup.
@@ -333,17 +313,6 @@ fn parse_envelope(bytes: &[u8], kind: &str, id: &str) -> Result<RecordEnvelope, 
     Ok(envelope)
 }
 
-pub fn record_exists(paths: &VaultPaths, kind: &str, id: &str) -> bool {
-    paths
-        .record(kind, id)
-        .map(|path| path.exists())
-        .unwrap_or(false)
-        || paths
-            .record_backup(kind, id)
-            .map(|path| path.exists())
-            .unwrap_or(false)
-}
-
 pub fn list_record_ids(paths: &VaultPaths, kind: &str) -> Result<Vec<String>, String> {
     let dir = paths.record_dir(kind);
     let mut ids = Vec::new();
@@ -376,27 +345,6 @@ pub fn delete_record(paths: &VaultPaths, kind: &str, id: &str) -> Result<(), Str
             fs::remove_file(&path)
                 .map_err(|e| format!("Could not remove {}: {e}", path.display()))?;
         }
-    }
-    Ok(())
-}
-
-pub fn write_blob(paths: &VaultPaths, id: &str, bytes: &[u8]) -> Result<(), String> {
-    atomic_write(&paths.blob(id)?, bytes, true)
-}
-
-pub fn read_blob(paths: &VaultPaths, id: &str) -> Result<Vec<u8>, String> {
-    let path = paths.blob(id)?;
-    fs::read(&path).map_err(|_| "The encrypted attachment is unavailable.".to_string())
-}
-
-pub fn delete_blob(paths: &VaultPaths, id: &str) -> Result<(), String> {
-    let path = paths.blob(id)?;
-    if path.exists() {
-        fs::remove_file(&path).map_err(|e| format!("Could not remove attachment: {e}"))?;
-    }
-    let backup = PathBuf::from(format!("{}.bak", path.display()));
-    if backup.exists() {
-        let _ = fs::remove_file(backup);
     }
     Ok(())
 }
@@ -538,7 +486,6 @@ mod tests {
         let (paths, _) = seeded_vault("p2");
         let error = read_record_raw(&paths, "conversation", "nope").unwrap_err();
         assert!(error.contains("missing"), "{error}");
-        assert!(!record_exists(&paths, "conversation", "nope"));
         assert!(list_record_ids(&paths, "conversation").unwrap().is_empty());
     }
 
@@ -554,7 +501,7 @@ mod tests {
     #[test]
     fn header_version_and_project_id_mismatches_are_rejected() {
         let (paths, _) = seeded_vault("p4");
-        let header = read_header(&paths).unwrap();
+        let (header, _) = read_header_with_recovery(&paths).unwrap();
         assert!(header.validate("p4").is_ok());
         assert!(header.validate("other").is_err());
         let mut future = header.clone();
@@ -572,6 +519,5 @@ mod tests {
         assert_eq!(list_record_ids(&paths, "memory").unwrap(), vec!["m1".to_string()]);
         delete_record(&paths, "memory", "m1").unwrap();
         assert!(list_record_ids(&paths, "memory").unwrap().is_empty());
-        assert!(!record_exists(&paths, "memory", "m1"));
     }
 }

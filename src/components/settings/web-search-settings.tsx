@@ -1,10 +1,5 @@
-import { Check } from "lucide-react";
 import { useConnectivity } from "@/lib/connectivity/useConnectivity";
-import {
-  applyResultStyle,
-  getResultStyle,
-  type SearchResultStyle,
-} from "@/lib/web-search-result-style";
+import type { WebSearchSpeedPreset } from "@/stores/slices/web-search-slice";
 import { useWebSearchSettings } from "./hooks/use-web-search-settings";
 import { AdvancedSearchParameters } from "./sections/search-parameters-section";
 import { AdvancedSourcesCard } from "./sections/advanced-search-bundle-section";
@@ -13,8 +8,29 @@ import { SearchEngineCard } from "./sections/search-engine-section";
 import {
   SettingsCallout,
   SettingsCard,
+  SettingsChoiceCards,
   SettingsPanel,
 } from "./settings-ui";
+
+/** The two standard result choices, mapped onto the existing search flags. */
+type SearchResultStyle = "quick" | "read";
+
+function getResultStyle(
+  speedPreset: WebSearchSpeedPreset,
+  fetchEnabled: boolean,
+): SearchResultStyle {
+  // The saved fast preset and snippets-only normal mode both read as Quick
+  // results until the user picks a style; selecting one writes the full preset.
+  return speedPreset === "fast" || !fetchEnabled ? "quick" : "read";
+}
+
+function applyResultStyle(
+  style: SearchResultStyle,
+): { speedPreset: WebSearchSpeedPreset; fetchEnabled: boolean } {
+  return style === "quick"
+    ? { speedPreset: "fast", fetchEnabled: false }
+    : { speedPreset: "normal", fetchEnabled: true };
+}
 
 const RESULT_STYLES: { id: SearchResultStyle; label: string; description: string }[] = [
   {
@@ -58,32 +74,12 @@ export function WebSearchSettings() {
         description="Choose what a search brings back. New chats start with search on or off from Chat defaults."
       >
         <SettingsCard>
-          <div className="grid gap-2 p-3 sm:grid-cols-2">
-            {RESULT_STYLES.map((style) => {
-              const selected = resultStyle === style.id;
-              return (
-                <button
-                  key={style.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => selectStyle(style.id)}
-                  className={`rounded-lg border px-4 py-3 text-left transition-colors ${
-                    selected
-                      ? "border-[var(--color-accent)]/50 bg-[var(--color-accent)]/[0.08]"
-                      : "border-[var(--color-border)] bg-[var(--color-bg)]/40 hover:border-[var(--color-border-strong)]"
-                  }`}
-                >
-                  <span className="flex items-center gap-2 text-[13px] font-medium text-white">
-                    {selected && <Check className="size-3.5 text-[var(--color-focus)]" />}
-                    {style.label}
-                  </span>
-                  <span className="mt-1 block text-[12px] leading-relaxed text-[var(--color-text-dim)]">
-                    {style.description}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <SettingsChoiceCards
+            options={RESULT_STYLES}
+            value={resultStyle}
+            onChange={selectStyle}
+            columns={2}
+          />
         </SettingsCard>
       </SettingsPanel>
 

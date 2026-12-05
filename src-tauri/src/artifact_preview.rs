@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Manager, State};
 
-pub const MAX_ARTIFACT_BYTES: usize = usize::MAX;
 const MAX_PREVIEWS: usize = 32;
 const PREVIEW_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -137,7 +136,7 @@ fn is_safe_id(id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{html_response, is_safe_id, MAX_ARTIFACT_BYTES};
+    use super::{html_response, is_safe_id};
     use tauri::http::header;
 
     #[test]
@@ -171,10 +170,9 @@ mod tests {
     }
 
     #[test]
-    fn preview_ids_are_single_uuid_paths_and_html_size_is_bounded() {
+    fn preview_ids_are_single_uuid_paths() {
         assert!(is_safe_id("d9428888-122b-4b24-8f0a-6b3f90e11f10"));
         assert!(!is_safe_id("../d9428888-122b-4b24-8f0a-6b3f90e11f10"));
         assert!(!is_safe_id("d9428888-122b-4b24-8f0a-6b3f90e11f10/more"));
-        assert_eq!(MAX_ARTIFACT_BYTES, usize::MAX);
     }
 }

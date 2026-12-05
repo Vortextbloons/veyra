@@ -121,7 +121,7 @@ fn finish_document(
     let content = truncate_at_sentence_boundary(trimmed, max_chars);
     let entry = fetch_cache::CachedEntry {
         url: url.to_string(),
-        fetched_at_unix: fetch_cache::now_unix_static(),
+        fetched_at_unix: fetch_cache::now_unix(),
         ttl_secs: 24 * 60 * 60,
         status: "ok".into(),
         title: Some(url.to_string()),
@@ -140,7 +140,6 @@ fn finish_document(
         error_reason: None,
         source_type: Some(kind.source_type().into()),
         extraction_method: Some(kind.extraction_method().into()),
-        char_count: None,
     }
 }
 

@@ -27,7 +27,6 @@ import {
   effectiveReasoningLevel,
   type ReasoningLevel,
 } from "@/lib/reasoning-capabilities";
-import { useExtensionsStore } from "@/modules/extensions/extensions-store";
 import { useSkillsStore } from "@/modules/extensions/skills-store";
 import { isModelInvocable } from "@/modules/extensions/skill-runtime";
 import { SkillChipRow } from "@/modules/extensions/components/skill-chip";
@@ -228,7 +227,6 @@ export function Composer({
   const projectId = useProjectStore((state) => state.activeProjectId) ?? undefined;
   const projects = useProjectStore((state) => state.projects);
   const activeSession = useAgentStore((state) => state.sessions.find((session) => session.id === state.activeSessionId));
-  const policies = useExtensionsStore((state) => state.policies);
   const skillLibrary = useSkillsStore((state) => state.skills);
   const skillsEnabled = useSkillsStore((state) => state.skillsEnabled);
   const modelInvocationDefault = useSkillsStore((state) => state.modelInvocationDefault);
@@ -237,10 +235,9 @@ export function Composer({
   const addChatSkill = useSkillsStore((state) => state.addChatSkill);
   const removeChatSkill = useSkillsStore((state) => state.removeChatSkill);
   const setPendingTurnSkills = useSkillsStore((state) => state.setPendingTurnSkills);
-  const projectPolicy = projectId ? policies[projectId] : undefined;
   const availableSkills = useMemo(() => skillsEnabled
-    ? skillLibrary.filter((skill) => skill.enabled && (!projectId || !projectPolicy || projectPolicy.enabledSkillIds.length === 0 || projectPolicy.enabledSkillIds.includes(skill.id)))
-    : [], [skillLibrary, skillsEnabled, projectId, projectPolicy]);
+    ? skillLibrary.filter((skill) => skill.enabled)
+    : [], [skillLibrary, skillsEnabled]);
   const chatSkills = useMemo(() => (chatSkillIds ?? []).flatMap((id) => availableSkills.filter((skill) => skill.id === id)), [chatSkillIds, availableSkills]);
   const pendingSkills = useMemo(() => (pendingSkillIds ?? []).flatMap((id) => availableSkills.filter((skill) => skill.id === id)), [pendingSkillIds, availableSkills]);
   const selectedSkillIds = useMemo(() => [...chatSkills, ...pendingSkills].map((skill) => skill.id), [chatSkills, pendingSkills]);

@@ -7,6 +7,7 @@ import { getBreakdownInputTokens } from "@/lib/context-breakdown";
 import { formatTokenCount } from "@/lib/format-tokens";
 import { formatTokensPerSecond } from "@/lib/performance";
 import { DialogSurface } from "@/components/dialog-surface";
+import { useLiveDecodeSpeed } from "@/modules/agents/live-decode-speed";
 import { ContextBreakdownPanel } from "@/modules/chat/components/context-breakdown";
 
 const POPOVER_WIDTH = 228;
@@ -165,7 +166,9 @@ function ContextMeterDetails({
   );
 }
 
-function DecodeSpeedometer({ rate }: { rate?: number }) {
+function DecodeSpeedometer({ completedRate, sessionId }: { completedRate?: number; sessionId?: string }) {
+  const liveRate = useLiveDecodeSpeed((state) => sessionId ? state[sessionId] : undefined);
+  const rate = liveRate ?? completedRate;
   const sweep = Math.min(rate ?? 0, DIAL_MAX_TPS) / DIAL_MAX_TPS * 180;
   return (
     <div className="relative mx-auto h-16 w-32 overflow-hidden text-center">
@@ -179,9 +182,9 @@ function DecodeSpeedometer({ rate }: { rate?: number }) {
       />
       <div className="absolute inset-x-0 bottom-0">
         <div className="text-base font-semibold tabular-nums text-[var(--color-text)]">
-          {rate === undefined ? "—" : formatTokensPerSecond(rate)}
+          {rate === undefined ? "—" : `${liveRate === undefined ? "" : "≈"}${formatTokensPerSecond(rate)}`}
         </div>
-        <div className="text-[10px] text-[var(--color-text-dim)]">Decode speed</div>
+        <div className="text-[10px] text-[var(--color-text-dim)]">{liveRate === undefined ? "Decode speed" : "Live decode speed"}</div>
       </div>
     </div>
   );
@@ -190,9 +193,11 @@ function DecodeSpeedometer({ rate }: { rate?: number }) {
 export function ContextMeterButton({
   stats,
   breakdown,
+  sessionId,
 }: {
   stats?: ContextStats;
   breakdown?: ContextBreakdown;
+  sessionId?: string;
 }) {
   const percent = getRoundedPercent(breakdown, stats?.percentUsed ?? 0);
   const limit = breakdown?.contextLimit ?? stats?.contextLimit ?? 0;
@@ -258,7 +263,7 @@ export function ContextMeterButton({
           style={{ ...position, width: POPOVER_WIDTH, maxWidth: `calc(100vw - ${VIEWPORT_PAD * 2}px)` }}
           className="pointer-events-none fixed z-40 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-4 pb-3 pt-4 shadow-xl shadow-black/40"
         >
-          <DecodeSpeedometer rate={stats?.decodeTokensPerSecond} />
+          <DecodeSpeedometer completedRate={stats?.decodeTokensPerSecond} sessionId={sessionId} />
           <div className="mt-3 border-t border-[var(--color-border)] pt-2">
             <div className="flex justify-between gap-2 text-[11px] tabular-nums">
               <span className="text-[var(--color-text-dim)]">Context</span>

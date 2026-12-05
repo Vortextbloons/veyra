@@ -55,6 +55,22 @@ export function ChatSettings({ activeSection = "instructions" }: { activeSection
             </p>
           </div>
         </SettingsCard>
+        <div className="mt-3">
+          <SettingsCard>
+            <SettingsRows>
+              <SettingRow
+                label="Use instructions as the only system prompt"
+                description="Replaces the default prompt completely instead of adding to it. Tool guidance from Veyra's defaults is dropped too."
+              >
+                <Toggle
+                  ariaLabel="Use as the only system prompt"
+                  on={systemPromptReplacesDefault}
+                  onChange={setSystemPromptReplacesDefault}
+                />
+              </SettingRow>
+            </SettingsRows>
+          </SettingsCard>
+        </div>
         {systemPromptReplacesDefault && promptIsEmpty && (
           <div className="mt-3">
             <SettingsCallout tone="warning" title="No custom prompt yet">
@@ -81,28 +97,6 @@ export function ChatSettings({ activeSection = "instructions" }: { activeSection
               Open Tools &amp; access
             </button>
           </div>
-        </SettingsCard>
-      </SettingsPanel>
-      </SettingsSectionPane>
-
-      <SettingsSectionPane id="advanced" idPrefix="chat" active={activeSection === "advanced"}>
-      <SettingsPanel
-        title="Advanced options"
-        description="Only change this if you want to replace Veyra's own instructions completely."
-      >
-        <SettingsCard>
-          <SettingsRows>
-            <SettingRow
-              label="Use instructions as the only system prompt"
-              description="Replaces the default prompt completely instead of adding to it. Tool guidance from Veyra's defaults is dropped too."
-            >
-              <Toggle
-                ariaLabel="Use as the only system prompt"
-                on={systemPromptReplacesDefault}
-                onChange={setSystemPromptReplacesDefault}
-              />
-            </SettingRow>
-          </SettingsRows>
         </SettingsCard>
       </SettingsPanel>
       </SettingsSectionPane>

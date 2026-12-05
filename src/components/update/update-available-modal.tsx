@@ -1,5 +1,4 @@
 import { useCallback } from "react";
-import { createPortal } from "react-dom";
 import { open } from "@tauri-apps/plugin-shell";
 import { ArrowUpRight, Loader2, X } from "lucide-react";
 import { DialogSurface } from "@/components/dialog-surface";
@@ -9,7 +8,6 @@ import {
   settingsPrimaryButtonClass,
 } from "@/components/settings/settings-ui";
 import { formatReleaseDate, type AppReleaseInfo } from "@/lib/app-update";
-import { updateActionDisabled, updateActionLabel } from "@/lib/update-action";
 import { useUpdateStore } from "@/stores/update-store";
 
 type UpdateAvailableModalProps = {
@@ -17,6 +15,30 @@ type UpdateAvailableModalProps = {
   currentVersion: string | null;
   onClose: () => void;
 };
+
+type UpdateActionState = {
+  installing: boolean;
+  downloading: boolean;
+  downloadProgress: number | null;
+  prepared: boolean;
+  hasInstaller: boolean;
+};
+
+/** One label for the whole download → staged → restart flow. */
+function updateActionLabel(state: UpdateActionState): string {
+  if (state.installing) return "Restarting Veyra…";
+  if (state.downloading) {
+    return state.downloadProgress == null
+      ? "Downloading…"
+      : `Downloading ${state.downloadProgress}%`;
+  }
+  if (!state.hasInstaller) return "Installer unavailable";
+  return state.prepared ? "Restart to install" : "Install update";
+}
+
+function updateActionDisabled(state: UpdateActionState): boolean {
+  return state.installing || state.downloading || !state.hasInstaller;
+}
 
 export function UpdateAvailableModal({
   release,
@@ -54,7 +76,7 @@ export function UpdateAvailableModal({
     await open(release.htmlUrl);
   }, [release.htmlUrl]);
 
-  return createPortal(
+  return (
     <DialogSurface
       open
       onClose={onClose}
@@ -115,7 +137,6 @@ export function UpdateAvailableModal({
           {updateActionLabel(action)}
         </button>
       </footer>
-    </DialogSurface>,
-    document.body,
+    </DialogSurface>
   );
 }

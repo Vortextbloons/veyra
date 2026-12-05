@@ -17,7 +17,7 @@ const SETTINGS_STORAGE_KEY = "veyra.settings.v1";
 // ── Combined types ──────────────────────────────────────────────────────────
 // These mirror the old flat types so existing consumers don't need to change.
 
-export type SettingsStoreState = UiLayoutSliceState
+type SettingsStoreState = UiLayoutSliceState
   & ModelSliceState
   & WebSearchSliceState
   & ConnectivitySliceState
@@ -25,7 +25,7 @@ export type SettingsStoreState = UiLayoutSliceState
   & PermissionsSliceState
   & UpdateSliceState;
 
-export type SettingsStore = SettingsStoreState
+type SettingsStore = SettingsStoreState
   & UiLayoutSliceActions
   & ModelSliceActions
   & WebSearchSliceActions
@@ -78,6 +78,8 @@ function partializeSettings(state: SettingsStore): SettingsStoreState {
     reasoningLevel: state.reasoningLevel,
     reasoningLevelByModel: state.reasoningLevelByModel,
     backgroundJobsEnabled: state.backgroundJobsEnabled,
+    backgroundProviderId: state.backgroundProviderId,
+    backgroundModelId: state.backgroundModelId,
     defaultWebSearchEnabled: state.defaultWebSearchEnabled,
     webSearchMaxResults: state.webSearchMaxResults,
     webSearchContextTokenLimit: state.webSearchContextTokenLimit,

@@ -11,6 +11,8 @@ import {
   SettingsCallout,
   SettingsCard,
   SettingsPanel,
+  StatusPill,
+  type StatusTone,
   settingsButtonClass,
   settingsInputClass,
   settingsPrimaryButtonClass,
@@ -115,116 +117,128 @@ export function CloudProvidersSettings() {
                 />
               </SettingsCard>
             </div>
-          ) : (() => {
-            const provider = providers.find((item) => item.id === config.id);
-            const connected = provider?.status === "connected";
-            const connecting = selectedProvider === config.id && connectionPhase === "connecting";
-            const status = connected ? "connected" : connecting ? "connecting" : "disconnected";
-            return (
-              <div
-                key={config.id}
-                className="flex h-full min-w-0 flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4"
-              >
-                <div className="flex items-start gap-3">
-                  <div
-                    className={`grid size-9 shrink-0 place-items-center rounded-lg ${
-                      connected
-                        ? "bg-emerald-500/12 text-emerald-300"
-                        : "bg-white/[0.05] text-[var(--color-text-dim)]"
-                    }`}
-                  >
-                    {connected ? <Check className="size-4" /> : <KeyRound className="size-4" />}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-medium leading-5 text-white" title={config.name}>
-                      {config.name}
-                    </p>
-                    <p
-                      className="mt-0.5 truncate font-mono text-[11.5px] leading-5 text-[var(--color-text-dim)]"
-                      title={config.baseUrl}
-                    >
-                      {config.baseUrl}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-3 flex min-h-6 flex-wrap items-center gap-1.5">
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] ${
-                      connected
-                        ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-                        : connecting
-                          ? "border-amber-500/25 bg-amber-500/10 text-amber-200"
-                          : "border-[var(--color-border)] text-[var(--color-text-dim)]"
-                    }`}
-                  >
-                    <span
-                      className={`size-1.5 rounded-full ${
-                        connected
-                          ? "bg-emerald-400"
-                          : connecting
-                            ? "animate-pulse bg-amber-400"
-                            : "bg-white/25"
-                      }`}
-                    />
-                    {status}
-                  </span>
-                  {selectedProvider === config.id && (
-                    <span className="rounded-full border border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10.5px] text-white">
-                      in use
-                    </span>
-                  )}
-                  {!config.hasCredential && (
-                    <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[10.5px] text-[var(--color-text-dim)]">
-                      no key
-                    </span>
-                  )}
-                </div>
-
-                {selectedProvider === config.id && connectionError && (
-                  <p className="mt-2 text-[11.5px] leading-relaxed text-red-200">{connectionError}</p>
-                )}
-
-                <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-4">
-                  {config.hasCredential && (
-                    <button
-                      type="button"
-                      disabled={busy || connecting}
-                      onClick={() => void reconnect(config.id)}
-                      className={settingsButtonClass}
-                    >
-                      {connecting ? "Connecting…" : "Reconnect"}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditing(config.id);
-                      setApiKey("");
-                      setError(null);
-                    }}
-                    className="shrink-0 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-[var(--color-focus)] transition-colors hover:bg-white/[0.06]"
-                  >
-                    Configure
-                  </button>
-                  {(config.hasCredential || config.preset === "custom") && (
-                    <button
-                      type="button"
-                      aria-label={`Remove ${config.name}`}
-                      disabled={busy}
-                      onClick={() => void removeProvider(config)}
-                      className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--color-text-dim)] transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })(),
+          ) : (
+            <ProviderCard
+              key={config.id}
+              config={config}
+              connected={providers.find((item) => item.id === config.id)?.status === "connected"}
+              connecting={selectedProvider === config.id && connectionPhase === "connecting"}
+              selected={selectedProvider === config.id}
+              connectionError={connectionError}
+              busy={busy}
+              onReconnect={() => void reconnect(config.id)}
+              onConfigure={() => {
+                setEditing(config.id);
+                setApiKey("");
+                setError(null);
+              }}
+              onRemove={() => void removeProvider(config)}
+            />
+          ),
         )}
       </div>
     </SettingsPanel>
+  );
+}
+
+function ProviderCard({
+  config,
+  connected,
+  connecting,
+  selected,
+  connectionError,
+  busy,
+  onReconnect,
+  onConfigure,
+  onRemove,
+}: {
+  config: CloudProviderConfig;
+  connected: boolean;
+  connecting: boolean;
+  selected: boolean;
+  connectionError: string | null;
+  busy: boolean;
+  onReconnect: () => void;
+  onConfigure: () => void;
+  onRemove: () => void;
+}) {
+  const status = connected ? "connected" : connecting ? "connecting" : "disconnected";
+  const tone: StatusTone = connected ? "success" : connecting ? "warning" : "neutral";
+
+  return (
+    <div className="flex h-full min-w-0 flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4">
+      <div className="flex items-start gap-3">
+        <div
+          className={`grid size-9 shrink-0 place-items-center rounded-lg ${
+            connected
+              ? "bg-emerald-500/12 text-emerald-300"
+              : "bg-white/[0.05] text-[var(--color-text-dim)]"
+          }`}
+        >
+          {connected ? <Check className="size-4" /> : <KeyRound className="size-4" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13px] font-medium leading-5 text-white" title={config.name}>
+            {config.name}
+          </p>
+          <p
+            className="mt-0.5 truncate font-mono text-[11.5px] leading-5 text-[var(--color-text-dim)]"
+            title={config.baseUrl}
+          >
+            {config.baseUrl}
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-3 flex min-h-6 flex-wrap items-center gap-1.5">
+        <StatusPill tone={tone} label={status} size="sm" />
+        {selected && (
+          <span className="rounded-full border border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10.5px] text-white">
+            in use
+          </span>
+        )}
+        {!config.hasCredential && (
+          <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[10.5px] text-[var(--color-text-dim)]">
+            no key
+          </span>
+        )}
+      </div>
+
+      {selected && connectionError && (
+        <p className="mt-2 text-[11.5px] leading-relaxed text-red-200">{connectionError}</p>
+      )}
+
+      <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-4">
+        {config.hasCredential && (
+          <button
+            type="button"
+            disabled={busy || connecting}
+            onClick={onReconnect}
+            className={settingsButtonClass}
+          >
+            {connecting ? "Connecting…" : "Reconnect"}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onConfigure}
+          className="shrink-0 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-[var(--color-focus)] transition-colors hover:bg-white/[0.06]"
+        >
+          Configure
+        </button>
+        {(config.hasCredential || config.preset === "custom") && (
+          <button
+            type="button"
+            aria-label={`Remove ${config.name}`}
+            disabled={busy}
+            onClick={onRemove}
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--color-text-dim)] transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
+          >
+            <Trash2 className="size-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 

@@ -235,8 +235,17 @@ async function preparePipelineModel(
   await ensureLmStudioModel(modelId, signal);
 }
 
-/** Sequential background pipeline with exactly one resident model at a time. */
-export async function runPostChatModelPipeline(
+let localBackgroundJobs: Promise<unknown> = Promise.resolve();
+
+/** Serialize local model swaps across background jobs. */
+export function runPostChatModelPipeline(options: PostChatPipelineOptions) {
+  if (options.providerId && options.providerId !== "lm-studio") return executePostChatModelPipeline(options);
+  const job = localBackgroundJobs.then(() => executePostChatModelPipeline(options));
+  localBackgroundJobs = job.catch(() => undefined);
+  return job;
+}
+
+async function executePostChatModelPipeline(
   options: PostChatPipelineOptions,
 ): Promise<{ prompt?: string; output?: string } | void> {
   const {

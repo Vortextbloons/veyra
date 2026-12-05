@@ -1,5 +1,6 @@
 import type { ProviderToolDefinition } from "@/lib/providers/types";
 import { HTML_PREVIEW_TOOL_NAME } from "@/modules/chat/html-preview";
+import { SEARCH_INTENTS } from "@/modules/web-search/types";
 
 export const WEB_SEARCH_TOOL_NAME = "web_search";
 // Deprecated document tool names. No longer registered; kept so stale
@@ -39,7 +40,7 @@ export function buildProviderTools(options: {
             },
             intent: {
               type: "string",
-              enum: ["general", "news", "academic", "code", "documentation", "local", "discussion"],
+              enum: [...SEARCH_INTENTS],
               description:
                 "Search intent. Adds focused verticals: code repositories, papers, news, or encyclopedia results.",
             },

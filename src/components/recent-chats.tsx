@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { RenameChatButton } from "./rename-chat-button";
+import { NAV_ROW_BASE, NAV_ROW_TEXT_IDLE } from "@/app/components/primary-sidebar";
 import { PanelLeftClose, PanelLeftOpen, Search, Trash2 } from "lucide-react";
 import type { RecentChatsProps } from "@/modules/chat/chat-types";
 
@@ -39,7 +40,7 @@ export function RecentChats({
             aria-label="Expand recent chats"
             aria-expanded={false}
             onClick={() => setCollapsed(false)}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-[12px] text-[var(--color-text-dim)] hover:bg-white/5 hover:text-white"
+            className={`${NAV_ROW_BASE} rounded-lg px-3 py-2 text-[12px] hover:bg-white/5 ${NAV_ROW_TEXT_IDLE}`}
           >
             <PanelLeftOpen className="size-4" />
             <span className="max-[760px]:hidden">Show chats</span>
@@ -101,7 +102,7 @@ export function RecentChats({
                       title={chat.title}
                       aria-label={chat.title}
                       aria-current={active ? "true" : undefined}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left max-[760px]:justify-center max-[760px]:px-1"
+                      className={`${NAV_ROW_BASE} min-w-0 flex-1 gap-2.5 px-3 py-2.5 text-left max-[760px]:px-1`}
                     >
                       <span className="grid size-4 shrink-0 place-items-center">
                         {chat.working ? <WorkingIndicator title={chat.title} /> : null}

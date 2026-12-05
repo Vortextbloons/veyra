@@ -43,6 +43,8 @@ export type ModelSliceState = {
   /** Per provider/model/endpoint reasoning level (see reasoningModelKey). */
   reasoningLevelByModel: Record<string, ReasoningLevel>;
   backgroundJobsEnabled: boolean;
+  backgroundProviderId: string;
+  backgroundModelId: string;
 };
 
 export type ModelSliceActions = {
@@ -59,10 +61,10 @@ export type ModelSliceActions = {
   setModelOverride: (modelId: string, settings: ModelSettings) => void;
   clearModelOverride: (modelId: string) => void;
   getModelSettings: (modelId: string) => ResolvedModelSettings;
-  setReasoningEnabled: (enabled: boolean) => void;
-  setReasoningLevel: (level: ReasoningLevel) => void;
   setModelReasoningLevel: (key: string, level: ReasoningLevel) => void;
   setBackgroundJobsEnabled: (enabled: boolean) => void;
+  setBackgroundProviderId: (providerId: string) => void;
+  setBackgroundModelId: (modelId: string) => void;
 };
 
 export const DEFAULT_MODEL_STATE: ModelSliceState = {
@@ -81,6 +83,8 @@ export const DEFAULT_MODEL_STATE: ModelSliceState = {
   reasoningLevel: "medium",
   reasoningLevelByModel: {},
   backgroundJobsEnabled: true,
+  backgroundProviderId: "",
+  backgroundModelId: "",
 };
 
 export type ModelSlice = ModelSliceState & ModelSliceActions;
@@ -130,13 +134,10 @@ export const createModelSlice: StateCreator<ModelSlice, [], [], ModelSlice> = (s
       systemPrompt: override?.systemPrompt ?? state.defaultSystemPrompt,
     };
   },
-  setReasoningEnabled: (reasoningEnabled) => set((state) => ({
-    reasoningEnabled,
-    reasoningLevel: reasoningEnabled ? (state.reasoningLevel === "off" ? "medium" : state.reasoningLevel) : "off",
-  })),
-  setReasoningLevel: (reasoningLevel) => set({ reasoningLevel }),
   setModelReasoningLevel: (key, level) => set((state) => ({
     reasoningLevelByModel: { ...state.reasoningLevelByModel, [key]: level },
   })),
   setBackgroundJobsEnabled: (backgroundJobsEnabled) => set({ backgroundJobsEnabled }),
+  setBackgroundProviderId: (backgroundProviderId) => set({ backgroundProviderId, backgroundModelId: "" }),
+  setBackgroundModelId: (backgroundModelId) => set({ backgroundModelId }),
 });

@@ -1,5 +1,4 @@
 import { RenameChatButton } from "@/components/rename-chat-button";
-import { createPortal } from "react-dom";
 import { ConfirmDangerModal } from "@/components/confirm-danger-modal";
 import { CreateProjectModal } from "./create-project-modal";
 import { EnableProjectLockModal } from "./enable-project-lock-modal";
@@ -111,7 +110,7 @@ function ProjectRow({ project, expanded, onToggle, onOpenChat, onNewProjectChat,
       </button>
       <button type="button" title="New chat in project" aria-label={`New chat in ${displayName(project)}`} onClick={handleNewChat} className="flex shrink-0 items-center gap-1 rounded px-2 py-1.5 text-[var(--color-text-dim)] hover:bg-white/5 hover:text-white"><Plus size={15} /><span className="text-[11px]">New chat</span></button>
     </div>
-    {deleting && createPortal(<ConfirmDangerModal open title={`Delete project "${displayName(project)}"?`} description={<span>Chats and original files will be kept. The project grouping and its instructions will be removed.{deleteError && <span role="alert" className="mt-2 block text-red-300">{deleteError}</span>}</span>} confirmLabel="Delete project" onCancel={cancelDelete} onConfirm={async () => {
+    {deleting && <ConfirmDangerModal open title={`Delete project "${displayName(project)}"?`} description={<span>Chats and original files will be kept. The project grouping and its instructions will be removed.{deleteError && <span role="alert" className="mt-2 block text-red-300">{deleteError}</span>}</span>} confirmLabel="Delete project" onCancel={cancelDelete} onConfirm={async () => {
       if (useAgentStore.getState().sessions.some((session) => session.projectId === project.id && session.status === "running")) {
         setDeleteError("Wait for this project's response to finish before deleting it.");
         return;
@@ -122,21 +121,21 @@ function ProjectRow({ project, expanded, onToggle, onOpenChat, onNewProjectChat,
         useAgentStore.setState({ sessions: state.sessions.map((session) => session.projectId === project.id ? { ...session, projectId: undefined } : session) });
         useChatStore.getState().clearProject(project.id);
       } catch (cause) { setDeleteError(String(cause)); }
-    }} />, document.body)}
-    {isLocked && deleting && createPortal(<ConfirmDangerModal open title={`Permanently delete "${displayName(project) || "this locked project"}"?`} description={<span>This destroys the encrypted vault and every chat, instruction, and memory inside it. Nothing is moved back into ordinary chats, and this cannot be undone.{deleteError && <span role="alert" className="mt-2 block text-red-300">{deleteError}</span>}<span className="mt-3 block text-[11px]">Enter the project password to confirm.</span><input type="password" autoFocus value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} className="mt-1.5 w-full rounded-lg border border-[var(--color-border)] bg-white/[0.03] px-3 py-2 text-[13px] text-white outline-none focus:border-[var(--color-accent)]" /></span>} confirmLabel="Destroy project" onCancel={cancelDelete} onConfirm={async () => {
+    }} />}
+    {isLocked && deleting && <ConfirmDangerModal open title={`Permanently delete "${displayName(project) || "this locked project"}"?`} description={<span>This destroys the encrypted vault and every chat, instruction, and memory inside it. Nothing is moved back into ordinary chats, and this cannot be undone.{deleteError && <span role="alert" className="mt-2 block text-red-300">{deleteError}</span>}<span className="mt-3 block text-[11px]">Enter the project password to confirm.</span><input type="password" autoFocus value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} className="mt-1.5 w-full rounded-lg border border-[var(--color-border)] bg-white/[0.03] px-3 py-2 text-[13px] text-white outline-none focus:border-[var(--color-accent)]" /></span>} confirmLabel="Destroy project" onCancel={cancelDelete} onConfirm={async () => {
       try {
         await deleteLocked(project.id, deletePassword);
         setDeleting(false);
         setDeletePassword("");
       } catch (cause) { setDeleteError(cause instanceof Error ? cause.message : String(cause)); }
-    }} />, document.body)}
-    {locking && createPortal(<ConfirmDangerModal open title={`Lock "${displayName(project)}" now?`} description={<span>Its chats and settings will be hidden until you enter the password again. A forgotten password cannot be recovered.{lockError && <span role="alert" className="mt-2 block text-red-300">{lockError}</span>}</span>} confirmLabel="Lock now" onCancel={cancelLock} onConfirm={async () => {
+    }} />}
+    {locking && <ConfirmDangerModal open title={`Lock "${displayName(project)}" now?`} description={<span>Its chats and settings will be hidden until you enter the password again. A forgotten password cannot be recovered.{lockError && <span role="alert" className="mt-2 block text-red-300">{lockError}</span>}</span>} confirmLabel="Lock now" onCancel={cancelLock} onConfirm={async () => {
       try {
         if (useProjectStore.getState().activeProjectId === project.id) await leaveActiveProject("manual");
         else await lockNow(project.id);
         setLocking(false);
       } catch (cause) { setLockError(cause instanceof Error ? cause.message : String(cause)); }
-    }} />, document.body)}
+    }} />}
     {saveError && <p role="alert" className="px-2 text-xs text-red-300">{saveError}</p>}
     {expanded && (!isLocked || unlocked) && <div className="ml-4 border-l border-white/10 pl-2">
       {phase === "unlocking" && <p className="px-2 py-1 text-[11px] text-[var(--color-text-dim)]">Unlocking…</p>}

@@ -54,10 +54,6 @@ let decryptWorker: Worker | null = null;
 let encryptWorker: Worker | null = null;
 let workerRequestCounter = 0;
 
-let saveQueue: Promise<void> = Promise.resolve();
-let pendingSnapshot: Conversation[] | null = null;
-let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-
 let indexSaveQueue: Promise<void> = Promise.resolve();
 let pendingIndex: ConversationIndexEntry[] | null = null;
 let indexDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -603,49 +599,7 @@ export async function loadConversationIndex(): Promise<{
   return { entries, importedLegacy: true };
 }
 
-// ── Legacy Snapshot API (kept for compatibility & recovery tests) ───────────
-
-async function writeConversationSnapshot(conversations: Conversation[]): Promise<void> {
-  const shared = stripLockedConversations(conversations);
-  await writeEncryptedTarget(
-    shared,
-    (encrypted) => invoke("save_conversations", { conversationsJson: encrypted }),
-    STORAGE_KEY,
-  );
-}
-
-function queuePendingSave(): void {
-  saveQueue = saveQueue
-    .catch(() => undefined)
-    .then(async () => {
-      let snapshot = pendingSnapshot;
-      pendingSnapshot = null;
-      if (!snapshot) return;
-      await writeConversationSnapshot(snapshot);
-      while (pendingSnapshot) {
-        snapshot = pendingSnapshot;
-        pendingSnapshot = null;
-        await writeConversationSnapshot(snapshot);
-      }
-    });
-}
-
-export function saveConversationSnapshot(conversations: Conversation[]): Promise<void> {
-  pendingSnapshot = conversations;
-  if (debounceTimer !== null) clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(() => {
-    debounceTimer = null;
-    queuePendingSave();
-  }, SAVE_DEBOUNCE_MS);
-  return saveQueue;
-}
-
 export async function flushConversationSave(): Promise<void> {
-  if (debounceTimer !== null) {
-    clearTimeout(debounceTimer);
-    debounceTimer = null;
-    queuePendingSave();
-  }
   if (indexDebounceTimer !== null) {
     clearTimeout(indexDebounceTimer);
     indexDebounceTimer = null;
@@ -657,18 +611,7 @@ export async function flushConversationSave(): Promise<void> {
     queuePendingItemSave(id);
   }
   await Promise.all([
-    saveQueue.catch(() => undefined),
     indexSaveQueue.catch(() => undefined),
     ...[...itemSaveQueues.values()].map((q) => q.catch(() => undefined)),
   ]);
-}
-
-export async function loadConversationSnapshot(): Promise<Conversation[]> {
-  const result = await loadFromCandidates<Conversation[]>(
-    "load_conversation_snapshots",
-    undefined,
-    STORAGE_KEY,
-    { emptyValue: [], allowMissing: false },
-  );
-  return result.data;
 }

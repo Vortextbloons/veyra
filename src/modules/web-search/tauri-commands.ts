@@ -83,8 +83,6 @@ async function cacheDirPath(): Promise<string> {
   return await join(dir, "web_fetch_cache");
 }
 
-const pendingPageFetches = new Map<string, Promise<FetchedPage[]>>();
-
 export async function invokeFetchAndExtractPages(
   urls: string[],
   concurrency: number,
@@ -111,13 +109,9 @@ export async function invokeFetchAndExtractPages(
   };
   if (request.bypassCache) return invoke<FetchedPage[]>("fetch_and_extract_pages", request);
 
-  const key = JSON.stringify(request);
-  const pending = pendingPageFetches.get(key);
-  if (pending) return pending;
-  const fetch = invoke<FetchedPage[]>("fetch_and_extract_pages", request)
-    .finally(() => pendingPageFetches.delete(key));
-  pendingPageFetches.set(key, fetch);
-  return fetch;
+  return dedupedDirectInvoke(JSON.stringify(request), () =>
+    invoke<FetchedPage[]>("fetch_and_extract_pages", request),
+  );
 }
 
 export async function invokeClearWebFetchCache(): Promise<void> {

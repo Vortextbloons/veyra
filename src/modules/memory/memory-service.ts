@@ -1,4 +1,5 @@
 import { waitForAgentRunsIdle } from "@/lib/agent-run-control";
+import { resolveBackgroundModel } from "@/lib/background-model";
 import { getProviderAdapter } from "@/lib/providers";
 import { runPostChatModelPipeline } from "@/lib/lm-model-session";
 import type { ProviderChatOptions } from "@/lib/providers/types";
@@ -219,15 +220,15 @@ useSettingsStore.subscribe?.((state, previous) => {
 });
 subscribeMemoryDeletion(cancelPendingExtractions);
 
-function extractionAllowed(input: MemoryTurnInput): boolean {
+function extractionAllowed(input: MemoryTurnInput, parent: { providerId: string; model: string }): boolean {
   if (!useMemoryStore.getState().enabled || !useSettingsStore.getState().backgroundJobsEnabled) return false;
   if (isMemorySourceDeleted(input.sourceType, input.sourceId, input.projectId)) return false;
   if (!isKnownMemorySource(input)) return false;
   if (!isProviderAllowedForConnectivity(input.providerId)) return false;
   // Never swap back to an old local model after the user has moved on.
-  if (input.providerId === "lm-studio") {
+  if (parent.providerId === "lm-studio") {
     const current = useProviderStore.getState();
-    if (current.selectedProvider !== input.providerId || current.selectedModel !== input.model) return false;
+    if (current.selectedProvider !== parent.providerId || current.selectedModel !== parent.model) return false;
   }
   return true;
 }
@@ -240,6 +241,7 @@ export function queueMemoryExtraction(input: MemoryTurnInput): void {
     !isSafeMemoryExtractionInput(input.userText)
   ) return;
 
+  const parent = { providerId: input.providerId, model: input.model };
   // Keep the provider callback's input user-only; assistant output is never
   // retained by the queued job even though it is part of the public contract.
   const extractionInput: MemoryTurnInput = {
@@ -249,8 +251,7 @@ export function queueMemoryExtraction(input: MemoryTurnInput): void {
     userText: input.userText,
     assistantText: "",
     ...(input.projectId ? { projectId: input.projectId } : {}),
-    model: input.model,
-    providerId: input.providerId,
+    ...resolveBackgroundModel(parent),
   };
   const key = turnKey(extractionInput);
   if (pendingTurns.has(key)) return;
@@ -268,12 +269,12 @@ export function queueMemoryExtraction(input: MemoryTurnInput): void {
       if (signal.aborted || scheduledGeneration !== generation) return;
       await useMemoryStore.getState().initialize();
       if (!await prepareMemorySourceValidation() || signal.aborted || scheduledGeneration !== generation) return;
-      if (!extractionAllowed(extractionInput) || signal.aborted || scheduledGeneration !== generation) return;
+      if (!extractionAllowed(extractionInput, parent) || signal.aborted || scheduledGeneration !== generation) return;
       if (await hasProcessedMemoryTurn(extractionInput)) return;
-      if (!extractionAllowed(extractionInput) || signal.aborted || scheduledGeneration !== generation) return;
+      if (!extractionAllowed(extractionInput, parent) || signal.aborted || scheduledGeneration !== generation) return;
 
       await runPostChatModelPipeline({
-        chatModel: extractionInput.model,
+        chatModel: extractionInput.providerId === parent.providerId ? parent.model : extractionInput.model,
         titleModel: extractionInput.model,
         summaryModel: extractionInput.model,
         providerId: extractionInput.providerId,
@@ -281,11 +282,12 @@ export function queueMemoryExtraction(input: MemoryTurnInput): void {
         willSummarize: false,
         signal,
         runTitle: async () => {
+          if (!extractionAllowed(extractionInput, parent)) return;
           const extractedFacts = await requestFacts(extractionInput, signal);
-          if (signal.aborted || scheduledGeneration !== generation || !extractionAllowed(extractionInput)) return;
+          if (signal.aborted || scheduledGeneration !== generation || !extractionAllowed(extractionInput, parent)) return;
           if (extractedFacts === null) throw new Error("Memory extraction returned invalid facts. Try again with a model that supports JSON output.");
           await commitExtractedMemories(extractionInput, extractedFacts, () =>
-            !signal.aborted && scheduledGeneration === generation && extractionAllowed(extractionInput),
+            !signal.aborted && scheduledGeneration === generation && extractionAllowed(extractionInput, parent),
           );
         },
         runSummary: async () => undefined,

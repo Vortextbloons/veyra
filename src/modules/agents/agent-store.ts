@@ -2,6 +2,7 @@ import { useSettingsStore } from "@/stores/settings-store";
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { contextTokensFromUsage, splitContextUsage } from "./context-usage";
+import { createLiveDecodeMeter } from "./live-decode-speed";
 import type { Conversation } from "@/modules/chat/chat-types";
 import { createPiChatTools, loadableSkills } from "./pi-chat-tools";
 import { buildSkillCataloguePrompt } from "@/lib/tool-registry";
@@ -522,7 +523,7 @@ export const useAgentStore = create<AgentStore>()(
         projectId: scopeProjectId,
         prompt: userPrompt,
         model: selectedModel,
-        title: titleFromPrompt(userPrompt),
+        title: shouldContinue && activeSession ? activeSession.title : titleFromPrompt(input.displayPrompt || userPrompt),
         startedAt: now,
         events: [
           ...(shouldContinue && activeSession ? activeSession.events : []),
@@ -588,13 +589,21 @@ export const useAgentStore = create<AgentStore>()(
           });
         };
         let pendingDelta: AgentEvent | undefined;
+        let callFirstTokenAt: number | undefined;
+        let lastDeltaAt = 0;
+        const liveDecodeMeter = createLiveDecodeMeter(id);
         let deltaTimer: ReturnType<typeof setTimeout> | undefined;
         const flushDelta = () => {
           clearTimeout(deltaTimer);
           deltaTimer = undefined;
           const delta = pendingDelta;
           pendingDelta = undefined;
-          if (delta) publishEvent(delta);
+          if (delta) {
+            if (callFirstTokenAt !== undefined && !abortController.signal.aborted) {
+              liveDecodeMeter.sample(delta.detail ?? "", callFirstTokenAt, lastDeltaAt);
+            }
+            publishEvent(delta);
+          }
         };
         abortController.signal.addEventListener("abort", flushDelta, { once: true });
         // A new turn cannot inherit an approval card from the previous one.
@@ -702,7 +711,6 @@ export const useAgentStore = create<AgentStore>()(
           ].filter(Boolean).join("\n\n");
           const piStartedAt = performance.now();
           let firstTokenMs: number | undefined;
-          let callFirstTokenAt: number | undefined;
           let decodedTokens = 0;
           let decodeMs = 0;
           const result = await runPiAgent(
@@ -741,6 +749,7 @@ export const useAgentStore = create<AgentStore>()(
                 callFirstTokenAt ??= now;
                 firstTokenMs ??= Math.round(now - piStartedAt);
                 if (pendingDelta && pendingDelta.type !== parsedEvent.type) flushDelta();
+                lastDeltaAt = now;
                 if (pendingDelta) {
                   pendingDelta.detail = (pendingDelta.detail ?? "") + parsedEvent.detail;
                   pendingDelta.at = parsedEvent.at;
@@ -754,6 +763,7 @@ export const useAgentStore = create<AgentStore>()(
                 const usage = parsedEvent.contextUsage;
                 const callDecodeMs = callFirstTokenAt === undefined ? 0 : performance.now() - callFirstTokenAt;
                 callFirstTokenAt = undefined;
+                liveDecodeMeter.reset();
                 // Weight each model call by its decode window, excluding tool waits.
                 if (usage && callDecodeMs > 0) {
                   decodedTokens += usage.output;
@@ -820,6 +830,15 @@ export const useAgentStore = create<AgentStore>()(
             }),
           }));
 
+          if (!failed && !shouldContinue && providerId) {
+            void import("@/lib/background-model").then(async ({ generateChatTitle }) => {
+              const canRename = () => get().sessions.some((item) =>
+                item.id === id && item.title === session.title && item.events === events);
+              const title = await generateChatTitle({ providerId, model: selectedModel }, input.displayPrompt || userPrompt, canRename);
+              if (title && canRename()) get().renameChat(id, title);
+            }).catch(() => undefined);
+          }
+
           if (!failed && mayExtractAgentMemory) {
             try {
               const { queueMemoryExtraction } = await import("@/modules/memory/memory-service");
@@ -841,6 +860,7 @@ export const useAgentStore = create<AgentStore>()(
           }
         } finally {
           flushDelta();
+          liveDecodeMeter.reset();
           abortController.signal.removeEventListener("abort", flushDelta);
           // Cancellation during retrieval used to leave a stale controller in
           // the map. Always release this run's entry, but never a newer one.

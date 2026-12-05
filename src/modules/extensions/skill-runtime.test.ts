@@ -7,7 +7,6 @@ import {
   createSkillRecord,
   duplicateSkillName,
   parseSkillDocument,
-  resolveSkillInvocations,
   sha256Hex,
   slugifySkillName,
   updateSkillRecord,
@@ -151,28 +150,6 @@ describe("skill library records", () => {
 });
 
 describe("request invocations", () => {
-  it("records a one-message skill as turn-scoped and a pinned skill as chat-scoped", () => {
-    const turn = record({ id: "turn", name: "One shot" });
-    const pinned = record({ id: "pinned", name: "Always" });
-    const invocations = resolveSkillInvocations({
-      skills: [turn, pinned], skillsEnabled: true, chatSkillIds: ["pinned"], turnSkillIds: ["turn"],
-    });
-    expect(invocations.map((item) => [item.id, item.scope])).toEqual([["pinned", "chat"], ["turn", "turn"]]);
-  });
-
-  it("does not double-apply a skill that is both pinned and selected", () => {
-    const skill = record({ id: "one" });
-    const invocations = resolveSkillInvocations({ skills: [skill], skillsEnabled: true, chatSkillIds: ["one"], turnSkillIds: ["one"] });
-    expect(invocations).toHaveLength(1);
-    expect(invocations[0].scope).toBe("chat");
-  });
-
-  it("skips disabled skills and everything when the feature is off", () => {
-    const disabled = record({ id: "off", enabled: false });
-    expect(resolveSkillInvocations({ skills: [disabled], skillsEnabled: true, chatSkillIds: ["off"] })).toEqual([]);
-    expect(resolveSkillInvocations({ skills: [record()], skillsEnabled: false, chatSkillIds: [record().id] })).toEqual([]);
-  });
-
   it("snapshots instructions so a later edit cannot change the record", async () => {
     const original = record({ instructions: "Original steps." });
     const invocation = buildSkillInvocation(original, "turn");

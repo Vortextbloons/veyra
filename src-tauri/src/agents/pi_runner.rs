@@ -151,11 +151,7 @@ pub(crate) fn resolve_thinking_level(
             Ok(level)
         }
         Some(_) => Err("Invalid agent reasoning level".into()),
-        None => Ok(if enabled == Some(false) {
-            "off"
-        } else {
-            "medium"
-        }),
+        None => Ok("medium"),
     }
 }
 
@@ -178,7 +174,6 @@ pub(crate) fn run_pi_agent_blocking(
     api_key: &str,
     images: &[serde_json::Value],
     tools: &[serde_json::Value],
-    _has_project: bool,
     custom_system_prompt: &str,
     replace_system_prompt: bool,
     skill_paths: &[String],

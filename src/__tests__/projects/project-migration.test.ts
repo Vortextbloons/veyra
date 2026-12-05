@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => {
 vi.mock("@/modules/projects/project-storage", () => ({ listProjects: mocks.list, deleteProject: mocks.remove, createProject: vi.fn(), updateProject: vi.fn() }));
 vi.mock("@/stores/chat-store", () => ({ useChatStore: { subscribe: vi.fn(), getState: () => mocks.chat, setState: (change: Partial<typeof mocks.chat>) => Object.assign(mocks.chat, change) } }));
 vi.mock("@/lib/conversation-storage", () => ({
-  saveConversationSnapshot: mocks.save,
   saveConversationIndex: mocks.save,
   deleteConversationItem: vi.fn().mockResolvedValue(undefined),
   toConversationIndexEntry: (c: Record<string, unknown>) => c,

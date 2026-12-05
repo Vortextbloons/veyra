@@ -93,11 +93,6 @@ type ProjectStore = {
   lockAll: () => Promise<void>;
   /** Deletes a locked project, destroying its vault instead of detaching chats. */
   deleteLockedProject: (id: string, password: string) => Promise<void>;
-
-  // ── Derived ────────────────────────────────────────────────────────────────
-  activeProject: () => ProjectRecord | null;
-  activeProjects: () => ProjectRecord[];
-  archivedProjects: () => ProjectRecord[];
 };
 
 let hydratePromise: Promise<void> | null = null;
@@ -403,18 +398,5 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       projects: state.projects.filter((p) => p.id !== id),
       activeProjectId: state.activeProjectId === id ? null : state.activeProjectId,
     }));
-  },
-
-  activeProject: () => {
-    const { projects, activeProjectId } = get();
-    return projects.find((p) => p.id === activeProjectId) ?? null;
-  },
-
-  activeProjects: () => {
-    return get().projects.filter((p) => p.status === "active" || p.status === "paused");
-  },
-
-  archivedProjects: () => {
-    return get().projects.filter((p) => p.status === "archived");
   },
 }));

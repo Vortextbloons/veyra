@@ -4,16 +4,184 @@ import { useSettingsStore } from "@/stores/settings-store";
 import type { ModelSettings } from "@/stores/settings-store";
 import { AlertTriangle, Check, ChevronDown, Eye, Star } from "lucide-react";
 import { SliderControl } from "@/components/ui/slider-control";
+import { formatContextWindow } from "@/lib/format-tokens";
 import { CloudProvidersSettings } from "@/components/settings/cloud-providers-settings";
+import { getProviderAdapter } from "@/lib/providers";
+import { isProviderAllowedForConnectivity } from "@/lib/connectivity/provider-connectivity";
+import type { ModelInfo } from "@/modules/chat/chat-types";
 import {
   EmptyState,
   SettingsCard,
   SettingsHeader,
   SettingsPanel,
   SettingsSectionPane,
+  StatusPill,
   settingsButtonClass,
   settingsTextareaClass,
 } from "./settings-ui";
+
+type SamplingKey =
+  | "temperature"
+  | "topP"
+  | "repetitionPenalty"
+  | "maxTokens"
+  | "contextLength"
+  | "reservedOutputTokens";
+
+type SamplingControl = {
+  key: SamplingKey;
+  label: string;
+  overrideLabel?: string;
+  description: string;
+  min: number;
+  max: number;
+  step: number;
+  format: (value: number) => string;
+};
+
+/** One source of truth for the global sliders and the per-model overrides. */
+const SAMPLING_CONTROLS: SamplingControl[] = [
+  {
+    key: "temperature",
+    label: "Temperature",
+    description: "Lower is more focused, higher is more creative.",
+    min: 0,
+    max: 2,
+    step: 0.05,
+    format: (n) => n.toFixed(2),
+  },
+  {
+    key: "topP",
+    label: "Top-p",
+    description: "Nucleus sampling. 1.0 keeps the full distribution.",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    format: (n) => n.toFixed(2),
+  },
+  {
+    key: "repetitionPenalty",
+    label: "Repetition penalty",
+    description: "1.0 applies no penalty; higher discourages repeats.",
+    min: 1,
+    max: 2,
+    step: 0.05,
+    format: (n) => n.toFixed(2),
+  },
+  {
+    key: "maxTokens",
+    label: "Max output tokens",
+    description: "Upper bound on a single reply. 0 leaves it to the model.",
+    min: 0,
+    max: 131072,
+    step: 64,
+    format: (n) => (n === 0 ? "Unlimited" : n.toLocaleString()),
+  },
+  {
+    key: "contextLength",
+    label: "Conversation context window",
+    overrideLabel: "Context window",
+    description: "Auto uses the loaded model's own window.",
+    min: 0,
+    max: 2097152,
+    step: 512,
+    format: (n) => (n === 0 ? "Auto" : formatContextWindow(n)),
+  },
+  {
+    key: "reservedOutputTokens",
+    label: "Response reserve",
+    description: "Tokens kept free for the reply when budgeting context.",
+    min: 256,
+    max: 131072,
+    step: 256,
+    format: (n) => n.toLocaleString(),
+  },
+];
+
+const SAMPLING_BY_KEY = Object.fromEntries(
+  SAMPLING_CONTROLS.map((control) => [control.key, control]),
+) as Record<SamplingKey, SamplingControl>;
+
+const GLOBAL_CONTROL_GROUPS: { title: string; keys: SamplingKey[]; stopSequences?: boolean }[] = [
+  { title: "Sampling", keys: ["temperature", "topP", "repetitionPenalty"] },
+  { title: "Output", keys: ["maxTokens"], stopSequences: true },
+  { title: "Context", keys: ["contextLength", "reservedOutputTokens"] },
+];
+
+function hasOverrides(override: ModelSettings | undefined): boolean {
+  return (
+    !!override &&
+    (override.temperature != null ||
+      override.contextLength != null ||
+      override.maxTokens != null ||
+      override.topP != null ||
+      override.repetitionPenalty != null ||
+      (override.stopSequences && override.stopSequences.length > 0) ||
+      override.reservedOutputTokens != null ||
+      Boolean(override.systemPrompt))
+  );
+}
+
+function BackgroundModelSettings({ active }: { active: boolean }) {
+  const providers = useProviderStore((state) => state.providers);
+  const selectedProvider = useProviderStore((state) => state.selectedProvider);
+  const models = useProviderStore((state) => state.models);
+  const providerId = useSettingsStore((state) => state.backgroundProviderId);
+  const modelId = useSettingsStore((state) => state.backgroundModelId);
+  const setProvider = useSettingsStore((state) => state.setBackgroundProviderId);
+  const setModel = useSettingsStore((state) => state.setBackgroundModelId);
+  const [catalog, setCatalog] = useState<{ providerId: string; models: ModelInfo[]; failed: boolean }>();
+  useEffect(() => {
+    if (!active || !providerId) return;
+    let cancelled = false;
+    async function loadModels() {
+      try {
+        const adapter = getProviderAdapter(providerId);
+        if (!adapter || !isProviderAllowedForConnectivity(providerId)) throw new Error("Provider unavailable");
+        const models = await adapter.fetchModels();
+        if (!cancelled) setCatalog({ providerId, models, failed: false });
+      } catch {
+        if (!cancelled) setCatalog({ providerId, models: [], failed: true });
+      }
+    }
+    void loadModels();
+    return () => { cancelled = true; };
+  }, [active, providerId]);
+  const fetched = catalog?.providerId === providerId ? catalog : undefined;
+  const choices = providerId === selectedProvider && models.length ? models : fetched?.models ?? [];
+  const inputClass = "mt-1.5 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text)]";
+
+  return (
+    <SettingsPanel
+      title="Background model"
+      description="Used for automatic chat titles and memory extraction when enabled. A cloud provider receives the prompt text needed for those tasks."
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="text-xs text-[var(--color-text-dim)]">
+          Provider
+          <select className={inputClass} value={providerId} onChange={(event) => setProvider(event.target.value)}>
+            <option value="">Use chat model</option>
+            {providerId && !providers.some((provider) => provider.id === providerId) && (
+              <option value={providerId}>Unavailable provider</option>
+            )}
+            {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+          </select>
+        </label>
+        {providerId && (
+          <label className="text-xs text-[var(--color-text-dim)]">
+            Model
+            <select className={inputClass} value={modelId} onChange={(event) => setModel(event.target.value)}>
+              <option value="">{choices.length ? "Select a model" : fetched?.failed ? "Could not load models" : fetched ? "No models available" : "Loading models…"}</option>
+              {modelId && !choices.some((model) => model.id === modelId) && <option value={modelId}>{modelId}</option>}
+              {choices.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      {providerId && !modelId && <p className="mt-2 text-xs text-[var(--color-text-dim)]">Uses the chat model until you select a background model.</p>}
+    </SettingsPanel>
+  );
+}
 
 export function ModelsSettings({ activeSection = "local" }: { activeSection?: string }) {
   const providers = useProviderStore((s) => s.providers);
@@ -41,6 +209,23 @@ export function ModelsSettings({ activeSection = "local" }: { activeSection?: st
   const defaultReservedOutputTokens = useSettingsStore((s) => s.defaultReservedOutputTokens);
   const setDefaultReservedOutputTokens = useSettingsStore((s) => s.setDefaultReservedOutputTokens);
 
+  const globalValues: Record<SamplingKey, number> = {
+    temperature: defaultTemperature,
+    topP: defaultTopP,
+    repetitionPenalty: defaultRepetitionPenalty,
+    maxTokens: defaultMaxTokens,
+    contextLength: defaultContextLength,
+    reservedOutputTokens: defaultReservedOutputTokens,
+  };
+  const globalSetters: Record<SamplingKey, (value: number) => void> = {
+    temperature: setDefaultTemperature,
+    topP: setDefaultTopP,
+    repetitionPenalty: setDefaultRepetitionPenalty,
+    maxTokens: setDefaultMaxTokens,
+    contextLength: setDefaultContextLength,
+    reservedOutputTokens: setDefaultReservedOutputTokens,
+  };
+
   const currentProvider = providers.find((p) => p.id === selectedProvider);
   const localProvider = providers.find((p) => p.id === "lm-studio");
   const isConnected = currentProvider?.status === "connected";
@@ -54,29 +239,18 @@ export function ModelsSettings({ activeSection = "local" }: { activeSection?: st
       <SettingsHeader
         description="Connect a local or cloud provider. Star models from the picker in chat; advanced sampling and token settings live below."
         actions={
-          <span
-            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[12px] ${
-              isConnected
-                ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-                : isConnecting
-                  ? "border-amber-500/25 bg-amber-500/10 text-amber-200"
-                  : "border-red-500/25 bg-red-500/10 text-red-300"
-            }`}
-          >
-            <span
-              className={`size-1.5 rounded-full ${
-                isConnected
-                  ? "bg-emerald-400"
-                  : isConnecting
-                    ? "animate-pulse bg-amber-400"
-                    : "bg-red-400"
-              }`}
-            />
-            {currentProvider?.name ?? "No provider"}
-            <span className="opacity-60">
-              {isConnecting ? "connecting" : isConnected ? "connected" : "disconnected"}
-            </span>
-          </span>
+          <StatusPill
+            tone={isConnected ? "success" : isConnecting ? "warning" : "danger"}
+            size="lg"
+            label={
+              <>
+                {currentProvider?.name ?? "No provider"}
+                <span className="opacity-60">
+                  {isConnecting ? "connecting" : isConnected ? "connected" : "disconnected"}
+                </span>
+              </>
+            }
+          />
         }
       />
 
@@ -90,26 +264,16 @@ export function ModelsSettings({ activeSection = "local" }: { activeSection?: st
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-[13.5px] font-medium text-white">{localProvider?.name ?? "LM Studio"}</p>
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] ${
+                <StatusPill
+                  tone={
                     localConnected
-                      ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                      ? "success"
                       : localStatus === "connecting"
-                        ? "border-amber-500/25 bg-amber-500/10 text-amber-200"
-                        : "border-red-500/25 bg-red-500/10 text-red-300"
-                  }`}
-                >
-                  <span
-                    className={`size-1.5 rounded-full ${
-                      localConnected
-                        ? "bg-emerald-400"
-                        : localStatus === "connecting"
-                          ? "animate-pulse bg-amber-400"
-                          : "bg-red-400"
-                    }`}
-                  />
-                  {localStatus}
-                </span>
+                        ? "warning"
+                        : "danger"
+                  }
+                  label={localStatus}
+                />
                 {selectedProvider === "lm-studio" && (
                   <span className="text-[11.5px] text-[var(--color-text-dim)]">active</span>
                 )}
@@ -157,6 +321,7 @@ export function ModelsSettings({ activeSection = "local" }: { activeSection?: st
       </SettingsSectionPane>
 
       <SettingsSectionPane id="advanced" idPrefix="models" active={activeSection === "advanced"}>
+      <BackgroundModelSettings active={activeSection === "advanced"} />
       <SettingsPanel
         title="Advanced model settings"
         description="Sampling, token budgets, and per-model overrides. Models decide how much of this they honor."
@@ -168,95 +333,37 @@ export function ModelsSettings({ activeSection = "local" }: { activeSection?: st
               Applied to every model that has no override.
             </p>
             <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
-          <SettingsCard className="flex h-full flex-col">
-            <div className="border-b border-[var(--color-border)] px-5 py-3">
-              <p className="text-[13px] font-medium text-white">Sampling</p>
-            </div>
-            <div className="flex flex-1 flex-col justify-between gap-5 px-5 py-4">
-              <SliderControl
-                label="Temperature"
-                description="Lower is more focused, higher is more creative."
-                value={defaultTemperature}
-                onChange={setDefaultTemperature}
-                min={0}
-                max={2}
-                step={0.05}
-                formatValue={(n) => n.toFixed(2)}
-              />
-              <SliderControl
-                label="Top-p"
-                description="Nucleus sampling. 1.0 keeps the full distribution."
-                value={defaultTopP}
-                onChange={setDefaultTopP}
-                min={0}
-                max={1}
-                step={0.05}
-                formatValue={(n) => n.toFixed(2)}
-              />
-              <SliderControl
-                label="Repetition penalty"
-                description="1.0 applies no penalty; higher discourages repeats."
-                value={defaultRepetitionPenalty}
-                onChange={setDefaultRepetitionPenalty}
-                min={1}
-                max={2}
-                step={0.05}
-                formatValue={(n) => n.toFixed(2)}
-              />
-            </div>
-          </SettingsCard>
-
-          <SettingsCard className="flex h-full flex-col">
-            <div className="border-b border-[var(--color-border)] px-5 py-3">
-              <p className="text-[13px] font-medium text-white">Output</p>
-            </div>
-            <div className="flex flex-1 flex-col justify-between gap-5 px-5 py-4">
-              <SliderControl
-                label="Max output tokens"
-                description="Upper bound on a single reply. 0 leaves it to the model."
-                value={defaultMaxTokens}
-                onChange={setDefaultMaxTokens}
-                min={0}
-                max={131072}
-                step={64}
-                formatValue={(n) => (n === 0 ? "Unlimited" : n.toLocaleString())}
-              />
-              <StopSequencesInput
-                value={defaultStopSequences}
-                onChange={setDefaultStopSequences}
-              />
-            </div>
-          </SettingsCard>
-
-          <SettingsCard className="flex h-full flex-col">
-            <div className="border-b border-[var(--color-border)] px-5 py-3">
-              <p className="text-[13px] font-medium text-white">Context</p>
-            </div>
-            <div className="flex flex-1 flex-col justify-between gap-5 px-5 py-4">
-              <SliderControl
-                label="Conversation context window"
-                description="Auto uses the loaded model's own window."
-                value={defaultContextLength}
-                onChange={setDefaultContextLength}
-                min={0}
-                max={2097152}
-                step={512}
-                formatValue={(n) =>
-                  n === 0 ? "Auto" : n >= 1024 ? formatWindow(n) : `${n}`
-                }
-              />
-              <SliderControl
-                label="Response reserve"
-                description="Tokens kept free for the reply when budgeting context."
-                value={defaultReservedOutputTokens}
-                onChange={setDefaultReservedOutputTokens}
-                min={256}
-                max={131072}
-                step={256}
-                formatValue={(n) => n.toLocaleString()}
-              />
-            </div>
-          </SettingsCard>
+              {GLOBAL_CONTROL_GROUPS.map((group) => (
+                <SettingsCard key={group.title} className="flex h-full flex-col">
+                  <div className="border-b border-[var(--color-border)] px-5 py-3">
+                    <p className="text-[13px] font-medium text-white">{group.title}</p>
+                  </div>
+                  <div className="flex flex-1 flex-col justify-between gap-5 px-5 py-4">
+                    {group.keys.map((key) => {
+                      const control = SAMPLING_BY_KEY[key];
+                      return (
+                        <SliderControl
+                          key={control.key}
+                          label={control.label}
+                          description={control.description}
+                          value={globalValues[control.key]}
+                          onChange={globalSetters[control.key]}
+                          min={control.min}
+                          max={control.max}
+                          step={control.step}
+                          formatValue={control.format}
+                        />
+                      );
+                    })}
+                    {group.stopSequences && (
+                      <StopSequencesInput
+                        value={defaultStopSequences}
+                        onChange={setDefaultStopSequences}
+                      />
+                    )}
+                  </div>
+                </SettingsCard>
+              ))}
             </div>
           </section>
 
@@ -300,10 +407,6 @@ export function ModelsSettings({ activeSection = "local" }: { activeSection?: st
   );
 }
 
-function formatWindow(n: number): string {
-  return n >= 1024 ? `${(n / 1024).toFixed(n % 1024 ? 1 : 0)}K` : `${n}`;
-}
-
 function ModelOverrideRow({
   model,
   isActive,
@@ -326,19 +429,14 @@ function ModelOverrideRow({
   const resolved = getModelSettings(model.id);
   const isFavorite = favoriteModels.includes(model.id);
 
-  const hasAnyCustom =
-    !!override &&
-    (override.temperature != null ||
-      override.contextLength != null ||
-      override.maxTokens != null ||
-      override.topP != null ||
-      override.repetitionPenalty != null ||
-      (override.stopSequences && override.stopSequences.length > 0) ||
-      override.reservedOutputTokens != null ||
-      (override.systemPrompt && override.systemPrompt.length > 0));
+  const hasAnyCustom = hasOverrides(override);
 
   const update = (patch: ModelSettings) => {
     setModelOverride(model.id, { ...override, ...patch });
+  };
+
+  const updateSampling = (key: SamplingKey, value: number) => {
+    setModelOverride(model.id, { ...override, [key]: value } as ModelSettings);
   };
 
   return (
@@ -362,7 +460,7 @@ function ModelOverrideRow({
             <span className="block truncate text-[13px] font-medium text-white">{model.name}</span>
             <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-[var(--color-text-dim)]">
               {model.size && <span>{model.size}</span>}
-              {model.contextWindow && <span>{formatWindow(model.contextWindow)} context</span>}
+              {model.contextWindow && <span>{formatContextWindow(model.contextWindow)} context</span>}
               {model.supportsImages && (
                 <span className="inline-flex items-center gap-1">
                   <Eye className="size-3" /> vision
@@ -406,66 +504,22 @@ function ModelOverrideRow({
             )}
           </div>
           <div className="grid gap-6 md:grid-cols-2 2xl:grid-cols-3">
-            <SliderControl
-              label="Temperature"
-              description={`Global ${resolved.temperature.toFixed(2)}`}
-              value={resolved.temperature}
-              onChange={(v) => update({ temperature: v })}
-              min={0}
-              max={2}
-              step={0.05}
-              formatValue={(n) => n.toFixed(2)}
-            />
-            <SliderControl
-              label="Top-p"
-              description={`Global ${resolved.topP.toFixed(2)}`}
-              value={resolved.topP}
-              onChange={(v) => update({ topP: v })}
-              min={0}
-              max={1}
-              step={0.05}
-              formatValue={(n) => n.toFixed(2)}
-            />
-            <SliderControl
-              label="Repetition penalty"
-              description={`Global ${resolved.repetitionPenalty.toFixed(2)}`}
-              value={resolved.repetitionPenalty}
-              onChange={(v) => update({ repetitionPenalty: v })}
-              min={1}
-              max={2}
-              step={0.05}
-              formatValue={(n) => n.toFixed(2)}
-            />
-            <SliderControl
-              label="Max output tokens"
-              description={`Global ${resolved.maxTokens === 0 ? "unlimited" : resolved.maxTokens.toLocaleString()}`}
-              value={resolved.maxTokens}
-              onChange={(v) => update({ maxTokens: v })}
-              min={0}
-              max={131072}
-              step={64}
-              formatValue={(n) => (n === 0 ? "Unlimited" : n.toLocaleString())}
-            />
-            <SliderControl
-              label="Context window"
-              description={`Global ${resolved.contextLength === 0 ? "auto" : formatWindow(resolved.contextLength)}`}
-              value={resolved.contextLength}
-              onChange={(v) => update({ contextLength: v })}
-              min={0}
-              max={2097152}
-              step={512}
-              formatValue={(n) => (n === 0 ? "Auto" : formatWindow(n))}
-            />
-            <SliderControl
-              label="Response reserve"
-              description={`Global ${resolved.reservedOutputTokens.toLocaleString()}`}
-              value={resolved.reservedOutputTokens}
-              onChange={(v) => update({ reservedOutputTokens: v })}
-              min={256}
-              max={131072}
-              step={256}
-              formatValue={(n) => n.toLocaleString()}
-            />
+            {SAMPLING_CONTROLS.map((control) => {
+              const value = resolved[control.key];
+              return (
+                <SliderControl
+                  key={control.key}
+                  label={control.overrideLabel ?? control.label}
+                  description={`Global ${control.format(value).toLowerCase()}`}
+                  value={value}
+                  onChange={(next) => updateSampling(control.key, next)}
+                  min={control.min}
+                  max={control.max}
+                  step={control.step}
+                  formatValue={control.format}
+                />
+              );
+            })}
           </div>
           <div className="mt-6">
             <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">

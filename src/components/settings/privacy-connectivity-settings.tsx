@@ -2,13 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Loader2, Minus, Shield, Wifi, WifiOff } from "lucide-react";
 import type { ConnectivityPreference } from "@/lib/connectivity/connectivity-types";
 import { useConnectivity } from "@/lib/connectivity/useConnectivity";
-import { getMemoryMode, type MemoryMode } from "@/lib/memory-mode";
 import { useMemoryStore } from "@/modules/memory/memory-store";
 import { MemorySettings } from "@/modules/memory/components/memory-settings";
 import { useSettingsStore } from "@/stores/settings-store";
 import {
   SettingsCallout,
   SettingsCard,
+  SettingsChoiceCards,
   SettingsHeader,
   SettingsPanel,
   SettingsSectionPane,
@@ -51,9 +51,21 @@ const MEMORY_MODES: { id: MemoryMode; label: string; description: string }[] = [
   {
     id: "auto",
     label: "Use and save automatically",
-    description: "Recall plus background collection: the provider and model used for a turn also extract durable facts from your message afterward. With a cloud provider that message is sent to it; with LM Studio it stays on this machine.",
+    description: "Recalls saved facts and extracts new ones after a reply using the background model in Settings → Models → Advanced. Cloud models receive the message. LM Studio processes it locally.",
   },
 ];
+
+/**
+ * The three memory behaviors, expressed in terms of the two persisted flags.
+ * Deriving the mode keeps existing users' choices intact: recall comes from the
+ * encrypted memory switch and automatic collection from the background-jobs flag.
+ */
+type MemoryMode = "off" | "recall" | "auto";
+
+function getMemoryMode(enabled: boolean, backgroundJobsEnabled: boolean): MemoryMode {
+  if (!enabled) return "off";
+  return backgroundJobsEnabled ? "auto" : "recall";
+}
 
 function formatProbeTime(timestamp: number | null): string {
   if (!timestamp) return "not checked yet";
@@ -163,31 +175,12 @@ function ConnectivityPanel({ activeSection }: { activeSection: string }) {
             </button>
           </div>
 
-          <div className="grid gap-2 border-t border-[var(--color-border)] p-3 sm:grid-cols-3">
-            {PREFERENCE_OPTIONS.map((option) => {
-              const selected = connectivityPreference === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => handlePreferenceChange(option.id)}
-                  className={`rounded-lg border px-4 py-3 text-left transition-colors ${
-                    selected
-                      ? "border-[var(--color-accent)]/50 bg-[var(--color-accent)]/[0.08]"
-                      : "border-[var(--color-border)] bg-[var(--color-bg)]/40 hover:border-[var(--color-border-strong)]"
-                  }`}
-                >
-                  <span className="flex items-center gap-2 text-[13px] font-medium text-white">
-                    {selected && <Check className="size-3.5 text-[var(--color-focus)]" />}
-                    {option.label}
-                  </span>
-                  <span className="mt-1 block text-[12px] leading-relaxed text-[var(--color-text-dim)]">
-                    {option.description}
-                  </span>
-                </button>
-              );
-            })}
+          <div className="border-t border-[var(--color-border)]">
+            <SettingsChoiceCards
+              options={PREFERENCE_OPTIONS}
+              value={connectivityPreference}
+              onChange={handlePreferenceChange}
+            />
           </div>
         </SettingsCard>
       </SettingsPanel>
@@ -284,33 +277,12 @@ function MemoryBehaviorPanel({ onManage }: { onManage: () => void }) {
       description="One choice covers recall and automatic collection. Saved facts always stay in an encrypted file on this device."
     >
       <SettingsCard>
-        <div className="grid gap-2 p-3 sm:grid-cols-3">
-          {MEMORY_MODES.map((option) => {
-            const selected = mode === option.id;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                aria-pressed={selected}
-                disabled={busy || loading}
-                onClick={() => void changeMode(option.id)}
-                className={`rounded-lg border px-4 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                  selected
-                    ? "border-[var(--color-accent)]/50 bg-[var(--color-accent)]/[0.08]"
-                    : "border-[var(--color-border)] bg-[var(--color-bg)]/40 hover:border-[var(--color-border-strong)]"
-                }`}
-              >
-                <span className="flex items-center gap-2 text-[13px] font-medium text-white">
-                  {selected && <Check className="size-3.5 text-[var(--color-focus)]" />}
-                  {option.label}
-                </span>
-                <span className="mt-1 block text-[12px] leading-relaxed text-[var(--color-text-dim)]">
-                  {option.description}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        <SettingsChoiceCards
+          options={MEMORY_MODES}
+          value={mode}
+          onChange={(next) => void changeMode(next)}
+          disabled={busy || loading}
+        />
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border)] px-5 py-3.5">
           <div className="min-w-0">
             <p className="text-[12px] text-[var(--color-text-dim)]">

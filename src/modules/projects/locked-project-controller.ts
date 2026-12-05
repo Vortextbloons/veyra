@@ -26,16 +26,7 @@ import type { Conversation } from "@/modules/chat/chat-types";
  * because lock triggers (navigation, blur, suspend, quit) can overlap.
  */
 
-export type LockReason =
-  | "navigation"
-  | "user"
-  | "manual"
-  | "idle"
-  | "blur"
-  | "suspend"
-  | "os-lock"
-  | "quit"
-  | "restart";
+export type LockReason = "navigation" | "user" | "manual" | "quit" | "restart";
 
 const inFlightLocks = new Map<string, Promise<void>>();
 

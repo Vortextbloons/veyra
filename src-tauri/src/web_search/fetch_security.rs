@@ -196,13 +196,6 @@ pub(crate) async fn resolve_validated_target(
     }
 }
 
-/// SSRF check without a deadline; internal callers use the deadline-aware
-/// variant so DNS cannot outlive the batch budget.
-#[allow(dead_code)]
-pub async fn ssrf_check(parsed: &Url) -> Result<(), String> {
-    ssrf_check_with_deadline(parsed, None).await
-}
-
 pub(crate) async fn ssrf_check_with_deadline(
     parsed: &Url,
     deadline: Option<Instant>,

@@ -1,4 +1,25 @@
-import type { FetchStatus } from "@/lib/fetch-status";
+export type FetchStatus =
+  | "ok"
+  | "timeout"
+  | "http"
+  | "extraction"
+  | "network"
+  | "ssrf_blocked"
+  | "too_large"
+  | "unsupported"
+  | "invalid_url";
+
+export const SEARCH_INTENTS = [
+  "general",
+  "news",
+  "academic",
+  "code",
+  "documentation",
+  "local",
+  "discussion",
+] as const;
+
+export type SearchIntent = (typeof SEARCH_INTENTS)[number];
 
 export interface SearchProvider {
   id: string;
@@ -12,15 +33,6 @@ export type SearchInput = {
   limit?: number;
   intent?: SearchIntent;
 };
-
-export type SearchIntent =
-  | "general"
-  | "news"
-  | "academic"
-  | "code"
-  | "documentation"
-  | "local"
-  | "discussion";
 
 export type SearchResult = {
   id: string;
@@ -45,7 +57,6 @@ export type FetchedPageSummary = {
   error_reason: string | null;
   source_type?: string | null;
   extraction_method?: string | null;
-  char_count?: number | null;
 };
 
 /** Metadata about how a search source was fetched/extracted. */
@@ -53,7 +64,6 @@ export type SourceFetch = {
   status: FetchStatus | string;
   error_reason?: string;
   extraction_method?: string;
-  char_count?: number;
   source_type?: string;
 };
 

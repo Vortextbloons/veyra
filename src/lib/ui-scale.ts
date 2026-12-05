@@ -128,12 +128,6 @@ export function initUiScale(): Promise<void> {
 }
 
 /**
- * Call at startup so the webview zoom is requested before the first paint. The
- * window stays hidden until `emitAppReady`, which awaits this promise.
- */
-export const uiScaleReady: Promise<void> = initUiScale();
-
-/**
  * Ctrl/Cmd + `+`, `-`, `0` and Ctrl/Cmd + wheel. Ctrl+wheel is intercepted so
  * the webview's own browser zoom cannot stack on top of the app scale.
  */

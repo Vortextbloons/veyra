@@ -22,14 +22,12 @@ use super::sessions::resolve_workspace_path;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
 pub struct StartPiAgentInput {
     pub session_id: String,
     pub project_path: String,
     pub prompt: String,
     pub model: String,
     pub context_length: Option<u32>,
-    pub reserved_output_tokens: Option<u32>,
     pub max_tokens: Option<u32>,
     pub provider_id: Option<String>,
     pub provider_base_url: Option<String>,
@@ -177,7 +175,6 @@ pub async fn run_pi_agent(
                 &api_key,
                 input.images.as_deref().unwrap_or(&[]),
                 input.tools.as_deref().unwrap_or(&[]),
-                !input.project_path.trim().is_empty(),
                 &custom_system_prompt,
                 replace_system_prompt,
                 input.skill_paths.as_deref().unwrap_or(&[]),

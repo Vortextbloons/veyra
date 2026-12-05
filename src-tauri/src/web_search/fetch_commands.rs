@@ -257,7 +257,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                 error_reason: None,
                 source_type: None,
                 extraction_method: None,
-                char_count: None,
             };
         }
         // Handler-specific errors are not served from cache so upgrades can retry.
@@ -271,7 +270,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                     error_reason: Some(reason),
                     source_type: None,
                     extraction_method: None,
-                    char_count: None,
                 };
             }
         }
@@ -455,7 +453,7 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
 
                             let entry = fetch_cache::CachedEntry {
                                 url: url.clone(),
-                                fetched_at_unix: fetch_cache::now_unix_static(),
+                                fetched_at_unix: fetch_cache::now_unix(),
                                 ttl_secs: 24 * 60 * 60,
                                 status: "ok".into(),
                                 title: Some(title.clone()),
@@ -475,7 +473,6 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                                 error_reason: None,
                                 source_type: Some("webpage".into()),
                                 extraction_method: Some("readability".into()),
-                                char_count: None,
                             }
                         }
                         Err("cancelled") => {

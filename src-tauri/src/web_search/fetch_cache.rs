@@ -54,15 +54,11 @@ fn key_path(url: &str, max_chars: usize, dir: &Path) -> PathBuf {
     dir.join(format!("{hash}.json"))
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
-}
-
-pub fn now_unix_static() -> i64 {
-    now_unix()
 }
 
 pub fn read(url: &str, max_chars: usize, cache_dir: &Path) -> Option<CachedEntry> {

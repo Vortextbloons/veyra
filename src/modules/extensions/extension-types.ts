@@ -106,9 +106,3 @@ export type SkillValidation = {
   instructions?: string;
   metadata?: Record<string, string>;
 };
-
-export type ProjectExtensionPolicy = {
-  enabledSkillIds: string[];
-  enabledMcpServerIds: string[];
-  disabledCapabilityIds: string[];
-};

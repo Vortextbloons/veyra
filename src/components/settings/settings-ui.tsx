@@ -171,34 +171,45 @@ export function SettingsRows({ children }: { children: ReactNode }) {
 export function SettingRow({
   label,
   description,
+  icon,
+  iconClassName = "text-[var(--color-text-dim)]",
   children,
   htmlFor,
   stack = false,
+  compact = false,
+  title,
   className = "",
 }: {
   label: string;
   description?: string;
+  icon?: ReactNode;
+  iconClassName?: string;
   children: ReactNode;
   htmlFor?: string;
   /** Put the control under the text instead of beside it. */
   stack?: boolean;
+  /** Tighter typography for popovers rather than full settings panes. */
+  compact?: boolean;
+  title?: string;
   className?: string;
 }) {
   return (
     <div
-      className={`flex gap-4 px-5 py-4 ${
+      title={title}
+      className={`flex ${compact ? "items-center gap-2.5 rounded-lg px-2 py-2" : "gap-4 px-5 py-4"} ${
         stack ? "flex-col" : "flex-col sm:flex-row sm:items-center sm:justify-between"
       } ${className}`}
     >
+      {icon && <span className={`shrink-0 transition-colors ${iconClassName}`}>{icon}</span>}
       <div className="min-w-0 flex-1">
         <label
           htmlFor={htmlFor}
-          className="block text-[13.5px] font-medium leading-snug text-white"
+          className={`block font-medium leading-snug text-white ${compact ? "text-[12px]" : "text-[13.5px]"}`}
         >
           {label}
         </label>
         {description && (
-          <p className="mt-1 max-w-[62ch] text-[12.5px] leading-relaxed text-[var(--color-text-dim)]">
+          <p className={`mt-1 max-w-[62ch] leading-relaxed text-[var(--color-text-dim)] ${compact ? "truncate text-[10.5px]" : "text-[12.5px]"}`}>
             {description}
           </p>
         )}
@@ -247,6 +258,112 @@ export function SettingValue({ children }: { children: ReactNode }) {
   return (
     <span className="inline-flex items-center rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1 font-mono text-[11.5px] tabular-nums text-white">
       {children}
+    </span>
+  );
+}
+
+export type SettingsChoiceOption<T extends string> = {
+  id: T;
+  label: string;
+  description: string;
+};
+
+/** A row of mutually exclusive, labeled choices with a check on the selected one. */
+export function SettingsChoiceCards<T extends string>({
+  options,
+  value,
+  onChange,
+  columns = 3,
+  disabled = false,
+}: {
+  options: SettingsChoiceOption<T>[];
+  value: T;
+  onChange: (value: T) => void;
+  columns?: 2 | 3;
+  disabled?: boolean;
+}) {
+  return (
+    <div className={`grid gap-2 p-3 ${columns === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
+      {options.map((option) => {
+        const selected = value === option.id;
+        return (
+          <button
+            key={option.id}
+            type="button"
+            aria-pressed={selected}
+            disabled={disabled}
+            onClick={() => onChange(option.id)}
+            className={`rounded-lg border px-4 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              selected
+                ? "border-[var(--color-accent)]/50 bg-[var(--color-accent)]/[0.08]"
+                : "border-[var(--color-border)] bg-[var(--color-bg)]/40 hover:border-[var(--color-border-strong)]"
+            }`}
+          >
+            <span className="flex items-center gap-2 text-[13px] font-medium text-white">
+              {selected && <Check className="size-3.5 text-[var(--color-focus)]" />}
+              {option.label}
+            </span>
+            <span className="mt-1 block text-[12px] leading-relaxed text-[var(--color-text-dim)]">
+              {option.description}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export type StatusTone = "success" | "warning" | "danger" | "neutral";
+
+const STATUS_TONES: Record<StatusTone, { pill: string; dot: string }> = {
+  success: {
+    pill: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300",
+    dot: "bg-emerald-400",
+  },
+  warning: {
+    pill: "border-amber-500/25 bg-amber-500/10 text-amber-200",
+    dot: "animate-pulse bg-amber-400",
+  },
+  danger: {
+    pill: "border-red-500/25 bg-red-500/10 text-red-300",
+    dot: "bg-red-400",
+  },
+  neutral: {
+    pill: "border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-dim)]",
+    dot: "bg-white/25",
+  },
+};
+
+const STATUS_SIZES = {
+  sm: "px-2 py-0.5 text-[10.5px]",
+  md: "px-2 py-0.5 text-[11px]",
+  lg: "px-3 py-1 text-[12px]",
+};
+
+export function StatusDot({ tone }: { tone: StatusTone }) {
+  return <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${STATUS_TONES[tone].dot}`} />;
+}
+
+/** Compact connection/enablement badge. `label` may hold richer inline content. */
+export function StatusPill({
+  tone,
+  label,
+  size = "md",
+  showDot = true,
+  className = "",
+}: {
+  tone: StatusTone;
+  label: ReactNode;
+  size?: keyof typeof STATUS_SIZES;
+  showDot?: boolean;
+  className?: string;
+}) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border ${STATUS_SIZES[size]} ${STATUS_TONES[tone].pill} ${className}`}
+    >
+      {showDot && <StatusDot tone={tone} />}
+      {label}
     </span>
   );
 }

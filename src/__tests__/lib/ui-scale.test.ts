@@ -30,7 +30,7 @@ async function loadUiScale(stored: Record<string, string> = {}) {
   vi.stubGlobal("localStorage", storage);
   vi.resetModules();
   const module = await import("@/lib/ui-scale");
-  await module.uiScaleReady;
+  await module.initUiScale();
   return { module, storage };
 }
 

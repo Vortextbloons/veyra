@@ -324,9 +324,9 @@ impl EngineInner {
                     }
                 };
 
-            let process_id = child.id();
             #[cfg(target_os = "windows")]
             {
+                let process_id = child.id();
                 let job = create_engine_job();
                 if let Some(job) = job.as_ref() {
                     if !assign_process_to_job(job, process_id) {
@@ -340,7 +340,6 @@ impl EngineInner {
                 }
                 *self.job.lock() = job;
             }
-            let _ = process_id;
 
             *self.child.lock() = Some(child);
             let health = wait_for_health(port, &self.child);

@@ -5,7 +5,6 @@
 //! rather than data, and a request carrying a stale session generation is
 //! rejected. UI state is never the authority.
 
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tauri::State;
@@ -19,16 +18,6 @@ use crate::projects::db::{self as project_db, ProjectDbState};
 
 fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339()
-}
-
-fn b64(bytes: &[u8]) -> String {
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
-fn unb64(value: &str) -> Result<Vec<u8>, String> {
-    base64::engine::general_purpose::STANDARD
-        .decode(value.trim())
-        .map_err(|_| "Vault payload is not valid base64.".to_string())
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -343,11 +332,9 @@ pub async fn unlock_project(
     project_id: String,
     password: String,
     manager: State<'_, VaultManager>,
-    db_state: State<'_, ProjectDbState>,
 ) -> Result<UnlockResult, String> {
     state::validate_project_id(&project_id)?;
     let manager = manager.inner().clone();
-    let db_state = db_state.inner().clone();
     let gate = manager.unlock_gate();
     let _permit = gate
         .acquire_owned()
@@ -374,21 +361,6 @@ pub async fn unlock_project(
             return Err(error);
         }
     };
-
-    // A vault that is still cleaning up after an interrupted migration must not
-    // be treated as fully migrated.
-    let migration = db_state
-        .with_connection(|conn| project_db::get_migration_state(conn, &project_id))
-        .unwrap_or(None);
-    if let Some(migration) = migration {
-        if migration == project_db::MIGRATION_CLEANUP_PENDING {
-            return Ok(UnlockResult {
-                project_id,
-                generation: vault.generation,
-                unlocked_at: vault.unlocked_at.clone(),
-            });
-        }
-    }
 
     Ok(UnlockResult {
         project_id,
@@ -450,9 +422,6 @@ pub async fn read_vault_record(
         require_unlocked(&manager, &project_id, generation, |vault| {
             let (envelope, nonce, ciphertext, recovered) =
                 storage::read_record_raw(&vault.paths, &kind, &id)?;
-            if ciphertext.len() > MAX_RECORD_BYTES {
-                return Err("The vault record is larger than the supported limit.".into());
-            }
             let plaintext = vault.with_key(|key| {
                 crypto::decrypt_record(
                     &vault.project_id,
@@ -759,16 +728,4 @@ pub async fn export_locked_project(
     })
     .await
     .map_err(|error| format!("vault export task failed: {error}"))?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn base64_helpers_round_trip() {
-        let encoded = b64(b"hello vault");
-        assert_eq!(unb64(&encoded).unwrap(), b"hello vault");
-        assert!(unb64("not base64 !!").is_err());
-    }
 }

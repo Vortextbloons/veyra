@@ -39,7 +39,7 @@ type PiRunEvent = {
   sequence: number;
 };
 
-export type RunPiAgentOptions = {
+type RunPiAgentOptions = {
   signal?: AbortSignal;
   timeoutMs?: number;
   onUiRequest?: (request: Record<string, unknown>) => Promise<string | undefined>;

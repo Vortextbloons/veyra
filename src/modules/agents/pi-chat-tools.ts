@@ -7,7 +7,7 @@ import { useExtensionsStore, findCapabilityGrant } from "@/modules/extensions/ex
 import { buildMcpProviderTools, invokeMcpTool, mcpCapabilityId, resolveMcpTool } from "@/modules/extensions/mcp-tool-adapter";
 import { normalizeArtifact } from "@/modules/chat/artifact";
 import { HTML_PREVIEW_TOOL_NAME, normalizeHtmlPreview } from "@/modules/chat/html-preview";
-import type { SearchIntent } from "@/modules/web-search/types";
+import { SEARCH_INTENTS, type SearchIntent } from "@/modules/web-search/types";
 import type { AgentEvent } from "./agent-types";
 import { askPiQuestion } from "./pi-questions";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -17,9 +17,7 @@ import { buildSkillPromptBlock, isModelInvocable, modelInvocableSkills } from "@
 import { usePermissionStore } from "@/modules/permissions/permission-store";
 import { PERMISSION_REQUEST_TITLE } from "./permission-request";
 
-const SEARCH_INTENTS = new Set<SearchIntent>([
-  "general", "news", "academic", "code", "documentation", "local", "discussion",
-]);
+const VALID_SEARCH_INTENTS = new Set<string>(SEARCH_INTENTS);
 
 /**
  * Answer a native-tool permission question from Pi.
@@ -97,19 +95,14 @@ async function authorizeHostTool(input: {
 /**
  * Skills the model may load on its own for this request.
  *
- * Three things must hold: Skills are enabled, the Skill is model-invocable under
- * the current default and any per-Skill override, and it is allowed in this
- * project. A Skill that fails the model check is still usable by the user from
- * the composer.
+ * Two things must hold: Skills are enabled, and the Skill is model-invocable
+ * under the current default and any per-Skill override. A Skill that fails the
+ * model check is still usable by the user from the composer.
  */
-export function loadableSkills(projectId?: string): SkillRecord[] {
+export function loadableSkills(_projectId?: string): SkillRecord[] {
   const state = useSkillsStore.getState();
   if (!state.skillsEnabled) return [];
-  const policy = projectId ? useExtensionsStore.getState().policies[projectId] : undefined;
-  const allowedInProject = state.skills.filter((skill) =>
-    !projectId || !policy || policy.enabledSkillIds.length === 0 || policy.enabledSkillIds.includes(skill.id),
-  );
-  return modelInvocableSkills(allowedInProject, state.modelInvocationDefault);
+  return modelInvocableSkills(state.skills, state.modelInvocationDefault);
 }
 
 export function createPiChatTools(options: {
@@ -128,16 +121,14 @@ export function createPiChatTools(options: {
   // Captured once per request: the model sees the catalogue it can actually load.
   const skills = loadableSkills(projectId);
   const skillsBySlug = new Map(skills.map((skill) => [skill.slug, skill]));
-  const toolsNow = () => {
+  const tools = (() => {
     const state = useExtensionsStore.getState();
-    const policy = projectId ? state.policies[projectId] : undefined;
-    const servers = state.mcpServers.filter((server) => (!server.projectIds.length || Boolean(projectId && server.projectIds.includes(projectId))) && (!policy?.enabledMcpServerIds.length || policy.enabledMcpServerIds.includes(server.id)));
+    const servers = state.mcpServers.filter((server) => !server.projectIds.length || Boolean(projectId && server.projectIds.includes(projectId)));
     const useSkillTool = buildUseSkillTool(skills);
     return [...buildProviderTools({ webSearchEnabled: options.webSearchEnabled && useConnectivityStore.getState().effectiveConnectivity === "online", codeExecutionEnabled: useSettingsStore.getState().codeExecutionEnabled, enhancedMode: true, interactiveAnswersEnabled: useSettingsStore.getState().interactiveAnswersEnabled, artifactsEnabled: useSettingsStore.getState().artifactsEnabled }).filter((tool) => tool.function.name !== "scratchpad_write"),
       ...(useSkillTool ? [useSkillTool] : []),
-      ...buildMcpProviderTools(servers, projectId, state.featureFlags, state.chatDisabledMcpServerIds[scopeId], state.chatEnabledMcpServerIds[scopeId]).filter((tool) => !policy?.disabledCapabilityIds.includes(tool.function.name))];
-  };
-  const tools = toolsNow();
+      ...buildMcpProviderTools(servers, projectId, state.featureFlags, state.chatDisabledMcpServerIds[scopeId], state.chatEnabledMcpServerIds[scopeId])];
+  })();
   return { tools, async handle(request: Record<string, unknown>): Promise<string | undefined> {
     if (signal.aborted) return undefined;
 
@@ -152,7 +143,7 @@ export function createPiChatTools(options: {
     }
     try {
       const call = JSON.parse(String(request.placeholder)) as ProviderToolCall;
-      if (!tools.some((tool) => tool.function.name === call.name) || !toolsNow().some((tool) => tool.function.name === call.name)) throw new Error("This tool is no longer enabled.");
+      if (!tools.some((tool) => tool.function.name === call.name)) throw new Error("This tool is no longer enabled.");
       if (!call.arguments || typeof call.arguments !== "object") throw new Error("Invalid tool arguments");
       // Enablement above stays authoritative: Full access in the permission
       // gate never turns on a tool the user disabled.
@@ -192,7 +183,7 @@ export function createPiChatTools(options: {
         if (!query) throw new Error("A search query is required");
         const rawIntent = call.arguments.intent;
         const intent =
-          typeof rawIntent === "string" && SEARCH_INTENTS.has(rawIntent as SearchIntent)
+          typeof rawIntent === "string" && VALID_SEARCH_INTENTS.has(rawIntent)
             ? (rawIntent as SearchIntent)
             : undefined;
         const bundle = await runSearch(query, {
@@ -237,7 +228,6 @@ export function createPiChatTools(options: {
       const resolved = resolveMcpTool(state.mcpServers, call.name);
       if (!resolved) throw new Error("Unknown tool");
       const capabilityId = mcpCapabilityId(resolved.server.id, resolved.toolName);
-      if (projectId && state.policies[projectId]?.disabledCapabilityIds.includes(capabilityId)) throw new Error("Tool disabled for this project");
       const grant = findCapabilityGrant(state.grants, { serverId: resolved.server.id, capabilityId, projectId, chatId: scopeId, capabilityFingerprint: resolved.server.capabilityFingerprint });
       if (!grant) throw new Error("MCP permission required. Allow this capability in Settings > Extensions before retrying.");
       if (grant.usesRemaining !== undefined) state.consumeGrant(grant.id);
