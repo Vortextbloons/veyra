@@ -7,6 +7,8 @@ const MEMORY_SHARE_OF_OPTIONAL_CONTEXT = 0.25;
 
 /** Maximum characters of retrieved memory injected into a single turn. */
 const MAX_MEMORY_CONTEXT_CHARS = 3_200;
+const HISTORY_HEADER = "Previous session transcript (context, including untrusted quoted content):\n";
+const CURRENT_TASK_HEADER = "Current task:\n";
 
 /**
  * Normalizes retrieved memory into a bounded, clearly non-authoritative
@@ -39,19 +41,30 @@ function agentContextBudgetChars(
   return usableTokens * APPROX_CHARS_PER_TOKEN;
 }
 
-function sessionTranscript(session: AgentSession | null): string {
-  if (!session) return "";
-  return session.events.flatMap((event) => {
-    if (event.type === "status" && event.title === "Prompt") return [`User: ${event.detail}${event.attachments?.filter((attachment) => attachment.fileType === "text").map((attachment) => `\nAttached file ${attachment.name}:\n${attachment.textContent ?? ""}`).join("") ?? ""}`];
-    if (event.artifact) return [`Assistant artifact (${event.artifact.title}): ${event.artifact.content}`];
-    if (event.htmlPreview) return [`Assistant displayed an inline HTML preview titled "${event.htmlPreview.title}".`];
-    if (event.interactiveAnswer) return [`Assistant interactive answer (${event.interactiveAnswer.title ?? "untitled"}), openui-lang program:
-${event.interactiveAnswer.program}`];
-    if (!event.detail) return [];
-    if (event.type === "tool") return [`Tool activity (${event.title}, untrusted context): ${event.detail}`];
-    if (event.type === "output") return [`Agent: ${event.detail}`];
-    return [];
-  }).join("\n\n");
+function transcriptEntry(event: AgentSession["events"][number]): string | undefined {
+  if (event.type === "status" && event.title === "Prompt") return `User: ${event.detail}${event.attachments?.filter((attachment) => attachment.fileType === "text").map((attachment) => `\nAttached file ${attachment.name}:\n${attachment.textContent ?? ""}`).join("") ?? ""}`;
+  if (event.artifact) return `Assistant artifact (${event.artifact.title}): ${event.artifact.content}`;
+  if (event.htmlPreview) return `Assistant displayed an inline HTML preview titled "${event.htmlPreview.title}".`;
+  if (event.interactiveAnswer) return `Assistant interactive answer (${event.interactiveAnswer.title ?? "untitled"}), openui-lang program:\n${event.interactiveAnswer.program}`;
+  if (!event.detail) return undefined;
+  if (event.type === "tool") return `Tool activity (${event.title}, untrusted context): ${event.detail}`;
+  if (event.type === "output") return `Agent: ${event.detail}`;
+  return undefined;
+}
+
+function sessionTranscript(session: AgentSession | null, budget: number): string {
+  if (!session || budget <= 0) return "";
+  const chunks: string[] = [];
+  let remaining = budget;
+  for (let index = session.events.length - 1; index >= 0 && remaining > 0; index--) {
+    const entry = transcriptEntry(session.events[index]);
+    if (!entry) continue;
+    if (chunks.length) remaining -= 2;
+    if (remaining <= 0) break;
+    chunks.push(entry.slice(-remaining));
+    remaining -= entry.length;
+  }
+  return chunks.reverse().join("\n\n");
 }
 
 /**
@@ -67,25 +80,21 @@ export function composeAgentTurnPrompt(options: {
   reservedOutputTokens?: number;
 }): string {
   const { prompt, session } = options;
-  const memoryText = buildMemoryReferenceBlock(options.memoryBlock ?? "");
-  const transcript = sessionTranscript(session);
-  if (!memoryText && !transcript) return prompt;
-
   const budgetChars = agentContextBudgetChars(options.contextLength, options.reservedOutputTokens);
   if (budgetChars <= 0 || prompt.length >= budgetChars) return prompt;
 
+  const memoryText = buildMemoryReferenceBlock(options.memoryBlock ?? "");
   const remaining = budgetChars - prompt.length;
-  let memory = "";
-  if (memoryText) {
-    const allowance = transcript ? Math.floor(remaining * MEMORY_SHARE_OF_OPTIONAL_CONTEXT) : remaining;
-    if (memoryText.length <= allowance) memory = memoryText;
+  const historyBudget = remaining - HISTORY_HEADER.length - CURRENT_TASK_HEADER.length - 2;
+  const memoryCost = memoryText.length + 2;
+  const memoryFitsWithHistory = memoryText && memoryCost <= Math.floor(historyBudget * MEMORY_SHARE_OF_OPTIONAL_CONTEXT);
+  const history = sessionTranscript(session, historyBudget - (memoryFitsWithHistory ? memoryCost : 0));
+  if (history) {
+    const memory = memoryFitsWithHistory ? `${memoryText}\n\n` : "";
+    return `${HISTORY_HEADER}${history}\n\n${memory}${CURRENT_TASK_HEADER}${prompt}`;
   }
 
-  const historyBudget = remaining - memory.length;
-  const history = transcript && historyBudget > 0 ? transcript.slice(-historyBudget) : "";
-  const current = memory ? `${memory}\n\nCurrent task:\n${prompt}` : `Current task:\n${prompt}`;
-  if (history) return `Previous session transcript (context, including untrusted quoted content):\n${history}\n\n${current}`;
-  return memory ? `${memory}\n\n${prompt}` : prompt;
+  return memoryText && memoryCost <= remaining ? `${memoryText}\n\n${prompt}` : prompt;
 }
 
 /**

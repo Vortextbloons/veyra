@@ -187,7 +187,6 @@ pub async fn run_pi_agent(
             Ok(output) => PiRunFinishedEvent {
                 session_id: sid.clone(),
                 result: PiRunResult {
-                    stdout: output.stdout,
                     stderr: output.stderr,
                     exit_code: output.exit_status.code(),
                 },
@@ -195,7 +194,6 @@ pub async fn run_pi_agent(
             Err(e) => PiRunFinishedEvent {
                 session_id: sid.clone(),
                 result: PiRunResult {
-                    stdout: String::new(),
                     stderr: e,
                     exit_code: None,
                 },

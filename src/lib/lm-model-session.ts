@@ -9,6 +9,7 @@ import { useSettingsStore } from "@/stores/settings-store";
 
 let loadedModelId: string | null = null;
 let loadedContextLength: number | null = null;
+let loadedInstanceId: string | null = null;
 
 export function normalizeLmStudioModelId(id: string): string {
   const trimmed = id.trim();
@@ -32,23 +33,14 @@ function contextLengthFor(modelId: string): number {
   return useSettingsStore.getState().getModelSettings(modelId).contextLength;
 }
 
-async function loadDirect(modelId: string): Promise<void> {
-  const id = modelId.trim();
-  if (!id) return;
-  const ctxLen = contextLengthFor(id);
-  const result = await loadLmStudioModelDirect(id, { contextLength: ctxLen });
-  if (!result.success) throw new Error(result.message);
-  loadedModelId = id;
-  loadedContextLength = ctxLen;
-}
-
-async function loadDirectWithContext(modelId: string, contextLength: number): Promise<void> {
+async function loadDirect(modelId: string, contextLength = contextLengthFor(modelId)): Promise<void> {
   const id = modelId.trim();
   if (!id) return;
   const result = await loadLmStudioModelDirect(id, { contextLength });
   if (!result.success) throw new Error(result.message);
   loadedModelId = id;
   loadedContextLength = contextLength;
+  loadedInstanceId = result.instanceId ?? id;
 }
 
 async function unloadDirect(instanceId: string): Promise<void> {
@@ -58,6 +50,7 @@ async function unloadDirect(instanceId: string): Promise<void> {
   if (!result.success) throw new Error(result.message);
   loadedModelId = null;
   loadedContextLength = null;
+  loadedInstanceId = null;
 }
 
 /**
@@ -79,6 +72,7 @@ async function unloadAllLmStudioModelsDirect(): Promise<void> {
   }
   loadedModelId = null;
   loadedContextLength = null;
+  loadedInstanceId = null;
 }
 
 /** Unload every model instance Veyra (or LM Studio) has in memory. */
@@ -111,17 +105,25 @@ export async function ensureLmStudioModel(
       sameLmStudioModel(instance.modelId, next),
     );
 
-    // When forceReload is requested with a specific context length, check if the
-    // model is already loaded with the same context length — skip the expensive
-    // unload+reload cycle if nothing changed.
-    const contextMatches =
-      options?.forceReload &&
-      options?.contextLength != null &&
-      loadedModelId != null &&
-      sameLmStudioModel(loadedModelId, next) &&
-      loadedContextLength === options.contextLength;
+    if (signal?.aborted) return;
+    // Prefer LM Studio's live configuration over the last load Veyra recorded.
+    const warmInstance = targetInstances.find((instance) => {
+      const fallback = instance.instanceId === loadedInstanceId && loadedModelId === next
+        ? loadedContextLength
+        : null;
+      return options?.contextLength != null && (instance.contextLength ?? fallback) === options.contextLength;
+    });
 
-    if (contextMatches) {
+    if (options?.forceReload && warmInstance) {
+      for (const instance of actualLoadedInstances) {
+        if (instance.instanceId === warmInstance.instanceId) continue;
+        if (signal?.aborted) return;
+        onProgress?.("unloading");
+        await unloadDirect(instance.instanceId);
+      }
+      loadedModelId = next;
+      loadedInstanceId = warmInstance.instanceId;
+      loadedContextLength = options.contextLength ?? null;
       onProgress?.("ready");
       return;
     }
@@ -133,6 +135,11 @@ export async function ensureLmStudioModel(
 
     if (soleTargetLoaded) {
       loadedModelId = next;
+      const instance = targetInstances[0];
+      if (loadedInstanceId !== instance.instanceId || instance.contextLength !== undefined) {
+        loadedContextLength = instance.contextLength ?? null;
+      }
+      loadedInstanceId = instance.instanceId;
       onProgress?.("ready");
       return;
     }
@@ -146,6 +153,7 @@ export async function ensureLmStudioModel(
     if (unloadInstances.length > 0) {
       onProgress?.("unloading");
       for (const instance of unloadInstances) {
+        if (signal?.aborted) return;
         await unloadDirect(instance.instanceId);
       }
     } else if (
@@ -163,6 +171,7 @@ export async function ensureLmStudioModel(
       }
     }
 
+    if (signal?.aborted) return;
     actualLoadedInstances = await fetchActualLoadedModelInstances();
     const remaining = actualLoadedInstances.filter(
       (instance) => options?.forceReload
@@ -172,18 +181,16 @@ export async function ensureLmStudioModel(
     if (remaining.length > 0) {
       onProgress?.("unloading");
       for (const instance of remaining) {
+        if (signal?.aborted) return;
         await unloadDirect(instance.instanceId);
       }
     }
 
     const needsLoad = options?.forceReload || targetInstances.length === 0;
+    if (signal?.aborted) return;
     if (needsLoad) {
       onProgress?.("loading");
-      if (options?.contextLength != null) {
-        await loadDirectWithContext(next, options.contextLength);
-      } else {
-        await loadDirect(next);
-      }
+      await loadDirect(next, options?.contextLength);
     }
 
     loadedModelId = next;
@@ -191,7 +198,7 @@ export async function ensureLmStudioModel(
   });
 }
 
-/** Before agent chat: force-reload the selected model with agent context length. */
+/** Before agent chat: reuse a compatible instance or load the requested context length. */
 export async function prepareAgentLmStudioModel(
   chatModel: string,
   contextLength: number,

@@ -102,7 +102,6 @@ export type StartAgentSessionInput = {
 };
 
 export type PiRunResult = {
-  stdout: string;
   stderr: string;
   exitCode: number | null;
 };

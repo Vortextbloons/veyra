@@ -210,9 +210,8 @@ export function buildProviderTools(options: {
 /**
  * The tool that lets the model load a Skill's instructions on demand.
  *
- * The system prompt advertises each Skill by name and description only; this
- * tool fetches the full instructions when the model decides they apply. That
- * keeps every Skill body out of the prompt until it is needed.
+ * The tool advertises each Skill by name and description. It fetches the full
+ * instructions when the model decides they apply.
  */
 export function buildUseSkillTool(skills: { slug: string; name: string; description: string }[]): ProviderToolDefinition | undefined {
   if (skills.length === 0) return undefined;
@@ -222,13 +221,13 @@ export function buildUseSkillTool(skills: { slug: string; name: string; descript
     function: {
       name: USE_SKILL_TOOL_NAME,
       description:
-        `Load the instructions for a Skill when the task matches it. These Skills are available:\n${catalogue}\n\nCall this before doing work a Skill covers, then follow the returned instructions. Call it only for a Skill whose description matches the current task.`,
+        `Load the instructions for a Skill when the task matches it. These Skills are available:\n${catalogue}\n\nCall this before doing work a Skill covers, then follow the returned instructions. Call it only for a Skill whose description matches the current task and whose instructions are not already present.`,
       parameters: {
         type: "object",
         properties: {
           name: {
             type: "string",
-            description: `The Skill to load: one of ${skills.map((skill) => skill.slug).join(", ")}.`,
+            description: "The slug of the Skill to load.",
             enum: skills.map((skill) => skill.slug),
           },
         },
@@ -237,11 +236,4 @@ export function buildUseSkillTool(skills: { slug: string; name: string; descript
       },
     },
   };
-}
-
-/** Short routing lines for the system prompt, mirroring the tool's catalogue. */
-export function buildSkillCataloguePrompt(skills: { slug: string; name: string; description: string }[]): string {
-  if (skills.length === 0) return "";
-  const lines = skills.map((skill) => `<skill>\n  <name>${skill.slug}</name>\n  <description>${skill.description.replace(/<[^>]*>/g, "")}</description>\n</skill>`);
-  return `The following Skills provide specialized instructions for specific tasks.\nUse the use_skill tool to load a Skill's instructions when the task matches its description.\n\n<available_skills>\n${lines.join("\n")}\n</available_skills>`;
 }

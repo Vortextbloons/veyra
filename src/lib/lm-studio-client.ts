@@ -62,6 +62,7 @@ export type LmStudioModelEntry = {
 export type LoadedLmStudioModelInstance = {
   modelId: string;
   instanceId: string;
+  contextLength?: number;
 };
 
 export type LmStudioReasoningReport = {
@@ -171,9 +172,13 @@ function loadedInstancesFromEntry(entry: LmStudioModelEntry): LoadedLmStudioMode
   return entry.loaded_instances
     .map((instance) => {
       if (!instance || typeof instance !== "object") return null;
-      const value = (instance as Record<string, unknown>).id;
-      const instanceId = typeof value === "string" ? value.trim() : "";
-      return instanceId ? { modelId, instanceId } : null;
+      const { id, config } = instance as { id?: unknown; config?: { context_length?: unknown } };
+      const instanceId = typeof id === "string" ? id.trim() : "";
+      if (!instanceId) return null;
+      const contextLength = config?.context_length;
+      return typeof contextLength === "number" && Number.isSafeInteger(contextLength) && contextLength > 0
+        ? { modelId, instanceId, contextLength }
+        : { modelId, instanceId };
     })
     .filter((instance): instance is LoadedLmStudioModelInstance => Boolean(instance));
 }
@@ -229,7 +234,7 @@ export async function loadLmStudioModelDirect(
     contextLength?: number;
     flashAttention?: boolean;
   },
-): Promise<{ success: boolean; message: string }> {
+): Promise<{ success: boolean; message: string; instanceId?: string }> {
   try {
     const res = await tauriFetch(`${normalizeLmStudioBaseUrl(options?.baseUrl)}/api/v1/models/load`, {
       method: "POST",
@@ -246,10 +251,11 @@ export async function loadLmStudioModelDirect(
       return { success: false, message: `Load failed (${res.status}): ${text}` };
     }
 
-    const json = await res.json() as { load_time_seconds?: number };
+    const json = await res.json() as { load_time_seconds?: number; instance_id?: unknown };
     return {
       success: true,
       message: `Model loaded in ${json.load_time_seconds?.toFixed(1)}s`,
+      ...(typeof json.instance_id === "string" ? { instanceId: json.instance_id } : {}),
     };
   } catch (err) {
     return {

@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Stdio;
@@ -27,9 +27,41 @@ pub(crate) struct PiRunEvent {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PiRunResult {
-    pub(crate) stdout: String,
     pub(crate) stderr: String,
     pub(crate) exit_code: Option<i32>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PiStreamRecord<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: &'a str,
+    assistant_message_event: Option<PiStreamUpdate>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PiStreamUpdate {
+    #[serde(rename = "type")]
+    kind: String,
+    delta: Option<String>,
+}
+
+/// The WebView only consumes text and reasoning deltas from message updates.
+/// Pi includes the growing message in these records, so skip that data during
+/// deserialization and keep it out of the Tauri event.
+fn compact_message_update(line: &str) -> Option<Option<String>> {
+    let record = serde_json::from_str::<PiStreamRecord<'_>>(line).ok()?;
+    if record.kind != "message_update" {
+        return None;
+    }
+    Some(record.assistant_message_event.as_ref().and_then(|update| {
+        if !matches!(update.kind.as_str(), "text_delta" | "thinking_delta")
+            || update.delta.as_deref().is_none_or(str::is_empty)
+        {
+            return None;
+        }
+        serde_json::to_string(&record).ok()
+    }))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -254,35 +286,54 @@ pub(crate) fn run_pi_agent_blocking(
         let failure = failure.clone();
         let event_sequence = event_sequence.clone();
         std::thread::spawn(move || {
-            let mut lines = Vec::new();
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(record) = serde_json::from_str::<serde_json::Value>(&line) {
-                    let prompt_failed = record["type"] == "response" && record["command"] == "prompt" && record["success"] == false;
-                    let model_failed = record["type"] == "message_end" && record["message"]["stopReason"] == "error";
-                    if prompt_failed || model_failed {
-                        let message = record["error"].as_str().or_else(|| record["message"]["errorMessage"].as_str()).unwrap_or("Pi could not complete the response").to_string();
-                        if let Ok(mut failed) = failure.lock() { *failed = Some(message); }
-                        ended_flag.store(true, Ordering::Relaxed);
+            let mut reader = BufReader::new(stdout);
+            let mut buffer = String::new();
+            while let Ok(1..) = reader.read_line(&mut buffer) {
+                let line = buffer.trim_end_matches(['\r', '\n']);
+                let mut ended = false;
+                let line = if let Some(update) = compact_message_update(line) {
+                    let Some(update) = update else {
+                        buffer.clear();
+                        continue;
+                    };
+                    update
+                } else {
+                    if let Ok(record) = serde_json::from_str::<serde_json::Value>(line) {
+                        ended = record["type"] == "agent_end";
+                        let prompt_failed = record["type"] == "response"
+                            && record["command"] == "prompt"
+                            && record["success"] == false;
+                        let model_failed = record["type"] == "message_end"
+                            && record["message"]["stopReason"] == "error";
+                        if prompt_failed || model_failed {
+                            let message = record["error"]
+                                .as_str()
+                                .or_else(|| record["message"]["errorMessage"].as_str())
+                                .unwrap_or("Pi could not complete the response")
+                                .to_string();
+                            if let Ok(mut failed) = failure.lock() {
+                                *failed = Some(message);
+                            }
+                            ended = true;
+                        }
                     }
-                }
+                    line.to_owned()
+                };
                 let sequence = event_sequence.fetch_add(1, Ordering::Relaxed);
                 let _ = app.emit(
                     "agent://run-event",
                     PiRunEvent {
                         session_id: session_id.clone(),
                         stream: "stdout".to_string(),
-                        line: line.clone(),
+                        line,
                         sequence,
                     },
                 );
-                if line.contains("\"type\":\"agent_end\"")
-                    || line.contains("\"type\": \"agent_end\"")
-                {
+                if ended {
                     ended_flag.store(true, Ordering::Relaxed);
                 }
-                lines.push(line);
+                buffer.clear();
             }
-            lines
         })
     });
 
@@ -370,14 +421,11 @@ pub(crate) fn run_pi_agent_blocking(
     RUNNING_AGENT_STDIN.lock().remove(session_id);
 
     // Collect remaining output from threads
-    let stdout_lines = stdout_handle
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
+    let _ = stdout_handle.and_then(|h| h.join().ok());
     let stderr_lines = stderr_handle
         .and_then(|h| h.join().ok())
         .unwrap_or_default();
 
-    let stdout = stdout_lines.join("\n");
     let stderr = stderr_lines.join("\n");
 
     // Wait for the killed process to be reaped
@@ -398,9 +446,61 @@ pub(crate) fn run_pi_agent_blocking(
 
     Ok(PiAgentOutput {
         exit_status,
-        stdout,
         stderr,
     })
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::compact_message_update;
+    use serde_json::json;
+
+    #[test]
+    fn streams_only_the_delta_from_growing_message_updates() {
+        let mut original_bytes = 0;
+        let mut forwarded_bytes = 0;
+        let mut message = String::new();
+        let delta = "Here is a token: \"✓\"\n";
+        for kind in ["thinking_delta", "text_delta"] {
+            for _ in 0..250 {
+                message.push_str(delta);
+                let line = json!({
+                    "type": "message_update",
+                    "message": { "content": [{ "text": &message }] },
+                    "assistantMessageEvent": { "type": kind, "delta": delta, "partial": { "content": [{ "text": &message }] } }
+                })
+                .to_string();
+                let compact = compact_message_update(&line).flatten().unwrap();
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&compact).unwrap(),
+                    json!({
+                        "type": "message_update",
+                        "assistantMessageEvent": { "type": kind, "delta": delta }
+                    })
+                );
+                original_bytes += line.len();
+                forwarded_bytes += compact.len();
+            }
+        }
+        assert!(forwarded_bytes < original_bytes / 100);
+    }
+
+    #[test]
+    fn skips_unused_updates_and_leaves_lifecycle_events_for_the_runner() {
+        assert_eq!(
+            compact_message_update(r#"{"type":"message_update","assistantMessageEvent":{"type":"text_end"}}"#),
+            Some(None)
+        );
+        assert_eq!(
+            compact_message_update(r#"{"type":"message_end","message":{"stopReason":"error"}}"#),
+            None
+        );
+        assert_eq!(
+            compact_message_update(r#"{"type":"extension_ui_request"}"#),
+            None
+        );
+        assert_eq!(compact_message_update(r#"{"type":"agent_end"}"#), None);
+    }
 }
 
 fn pi_cache_session_id(session_id: &str) -> String {

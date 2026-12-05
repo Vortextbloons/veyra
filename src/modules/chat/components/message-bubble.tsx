@@ -105,7 +105,7 @@ export const MessageBubble = memo(function MessageBubble({
                 </div>
               )}
               {message.content.trim() && (
-                <MarkdownRenderer className="leading-snug" deferHighlight={isStreaming}>
+                <MarkdownRenderer className="leading-snug" isStreaming={isStreaming}>
                   {message.content.trim()}
                 </MarkdownRenderer>
               )}
@@ -146,7 +146,7 @@ export const MessageBubble = memo(function MessageBubble({
           {showThinking && !body ? (
               <ThinkingIndicator />
           ) : (
-            <MarkdownRenderer className="leading-snug" deferHighlight={isStreaming}>
+            <MarkdownRenderer className="leading-snug" isStreaming={isStreaming}>
               {body}
             </MarkdownRenderer>
           )}

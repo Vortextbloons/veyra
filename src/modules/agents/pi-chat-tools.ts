@@ -102,7 +102,9 @@ async function authorizeHostTool(input: {
 export function loadableSkills(_projectId?: string): SkillRecord[] {
   const state = useSkillsStore.getState();
   if (!state.skillsEnabled) return [];
-  return modelInvocableSkills(state.skills, state.modelInvocationDefault);
+  return modelInvocableSkills(state.skills, state.modelInvocationDefault).sort((a, b) =>
+    a.slug < b.slug ? -1 : Number(a.slug > b.slug),
+  );
 }
 
 export function createPiChatTools(options: {
@@ -121,17 +123,42 @@ export function createPiChatTools(options: {
   // Captured once per request: the model sees the catalogue it can actually load.
   const skills = loadableSkills(projectId);
   const skillsBySlug = new Map(skills.map((skill) => [skill.slug, skill]));
+  const useSkillTool = buildUseSkillTool(skills);
+  let snapshot: {
+    extensions: ReturnType<typeof useExtensionsStore.getState>;
+    settings: ReturnType<typeof useSettingsStore.getState>;
+    webSearchEnabled: boolean;
+    tools: ReturnType<typeof buildProviderTools>;
+  } | undefined;
   const toolsNow = () => {
-    const state = useExtensionsStore.getState();
-    const servers = state.mcpServers.filter((server) => !server.projectIds.length || Boolean(projectId && server.projectIds.includes(projectId)));
-    const useSkillTool = buildUseSkillTool(skills);
-    return [...buildProviderTools({ webSearchEnabled: options.webSearchEnabled && useConnectivityStore.getState().effectiveConnectivity === "online", codeExecutionEnabled: useSettingsStore.getState().codeExecutionEnabled, enhancedMode: true, interactiveAnswersEnabled: useSettingsStore.getState().interactiveAnswersEnabled, artifactsEnabled: useSettingsStore.getState().artifactsEnabled }).filter((tool) => tool.function.name !== "scratchpad_write"),
+    const extensions = useExtensionsStore.getState();
+    const settings = useSettingsStore.getState();
+    const webSearchEnabled = options.webSearchEnabled && useConnectivityStore.getState().effectiveConnectivity === "online";
+    if (snapshot?.extensions === extensions && snapshot.settings === settings && snapshot.webSearchEnabled === webSearchEnabled) {
+      return snapshot.tools;
+    }
+    const servers = extensions.mcpServers.filter((server) => !server.projectIds.length || Boolean(projectId && server.projectIds.includes(projectId)));
+    const tools = [...buildProviderTools({ webSearchEnabled, codeExecutionEnabled: settings.codeExecutionEnabled, enhancedMode: true, interactiveAnswersEnabled: settings.interactiveAnswersEnabled, artifactsEnabled: settings.artifactsEnabled }).filter((tool) => tool.function.name !== "scratchpad_write"),
       ...(useSkillTool ? [useSkillTool] : []),
-      ...buildMcpProviderTools(servers, projectId, state.featureFlags, state.chatDisabledMcpServerIds[scopeId], state.chatEnabledMcpServerIds[scopeId])];
+      ...buildMcpProviderTools(servers, projectId, extensions.featureFlags, extensions.chatDisabledMcpServerIds[scopeId], extensions.chatEnabledMcpServerIds[scopeId])];
+    snapshot = { extensions, settings, webSearchEnabled, tools };
+    return tools;
   };
   // The catalogue advertised to the model is fixed for this request, but
   // enablement is re-checked per call so live toggles apply immediately.
-  const tools = toolsNow();
+  // Discovery order can vary when MCP servers refresh. Keep the schema prefix
+  // in the same order whenever the available capabilities are unchanged.
+  const tools = toolsNow().sort((a, b) => {
+    const left = a.function.name;
+    const right = b.function.name;
+    return left < right ? -1 : Number(left > right);
+  });
+  const advertisedNames = new Set(tools.map((tool) => tool.function.name));
+  const requireEnabled = (name: string) => {
+    if (!advertisedNames.has(name) || !toolsNow().some((tool) => tool.function.name === name)) {
+      throw new Error("This tool is no longer enabled.");
+    }
+  };
   return { tools, async handle(request: Record<string, unknown>): Promise<string | undefined> {
     if (signal.aborted) return undefined;
 
@@ -145,13 +172,20 @@ export function createPiChatTools(options: {
       return askPiQuestion(sessionId, String(request.title ?? "Question"), request.method === "confirm" ? ["true", "false"] : Array.isArray(request.options) ? request.options.map(String) : undefined, signal);
     }
     try {
-      const call = JSON.parse(String(request.placeholder)) as ProviderToolCall;
-      if (!toolsNow().some((tool) => tool.function.name === call.name)) throw new Error("This tool is no longer enabled.");
-      if (!call.arguments || typeof call.arguments !== "object") throw new Error("Invalid tool arguments");
+      const call = JSON.parse(String(request.placeholder)) as Partial<ProviderToolCall> | null;
+      if (!call || typeof call.id !== "string" || !call.id || typeof call.name !== "string" || !call.name) {
+        throw new Error("Invalid tool request");
+      }
+      if (!call.arguments || typeof call.arguments !== "object" || Array.isArray(call.arguments)) {
+        throw new Error("Invalid tool arguments");
+      }
+      requireEnabled(call.name);
       // Enablement above stays authoritative: Full access in the permission
       // gate never turns on a tool the user disabled.
       const gate = await authorizeHostTool({ sessionId, toolCallId: call.id, toolName: call.name, args: call.arguments, cwd: options.cwd ?? "", signal });
       if (gate) return gate;
+      if (signal.aborted) return undefined;
+      requireEnabled(call.name);
       if (call.name === "code_execution") {
         if (!useSettingsStore.getState().codeExecutionEnabled) throw new Error("Code execution is no longer enabled.");
         return JSON.stringify(await runJavaScript(call.arguments, signal));
@@ -236,7 +270,10 @@ export function createPiChatTools(options: {
       if (grant.usesRemaining !== undefined) state.consumeGrant(grant.id);
       const result = await invokeMcpTool(resolved.server, resolved.toolName, call.arguments);
       if (signal.aborted) return undefined;
-      return JSON.stringify(result).slice(0, 60_000);
+      const serialized = JSON.stringify(result) ?? "null";
+      if (serialized.length <= 60_000) return serialized;
+      const marker = "\n[Tool output truncated]";
+      return serialized.slice(0, 60_000 - marker.length) + marker;
     } catch (error) { return `Tool failed: ${error instanceof Error ? error.message : String(error)}`; }
   } };
 }

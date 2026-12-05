@@ -4,8 +4,7 @@ import { create } from "zustand";
 import { contextTokensFromUsage, splitContextUsage } from "./context-usage";
 import { createLiveDecodeMeter } from "./live-decode-speed";
 import type { Conversation } from "@/modules/chat/chat-types";
-import { createPiChatTools, loadableSkills } from "./pi-chat-tools";
-import { buildSkillCataloguePrompt } from "@/lib/tool-registry";
+import { createPiChatTools } from "./pi-chat-tools";
 import type { SkillInvocation } from "@/modules/extensions/extension-types";
 import { useExtensionsStore } from "@/modules/extensions/extensions-store";
 import { invocationsFor, useSkillsStore } from "@/modules/extensions/skills-store";
@@ -698,17 +697,10 @@ export const useAgentStore = create<AgentStore>()(
           // The recorded instructions are sent with the request; `--skill` gives
           // the model a resolvable directory for supporting files.
           const skillBlock = buildSkillPromptBlock(promptInvocations);
-          // Advertise Skills the model can load on its own. Only the name and
-          // description go in the prompt; the instructions arrive through the
-          // `use_skill` tool when the model decides they apply.
-          const loadable = loadableSkills(scopeProjectId).filter(
-            (skill) => !invocations.some((invocation) => invocation.id === skill.id),
-          );
-          const catalogue = buildSkillCataloguePrompt(loadable);
+          // The use_skill tool description carries the catalogue.
           const contextualPrompt = input.replaceSystemPrompt ? userPrompt : [
             project?.systemPrompt ? `Project guidance:\n${project.systemPrompt}` : "",
             skillBlock,
-            catalogue,
             userPrompt,
           ].filter(Boolean).join("\n\n");
           const piStartedAt = performance.now();

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SkillRecord } from "@/modules/extensions/extension-types";
+import type { ProviderToolDefinition } from "@/lib/providers/types";
 
 const mocks = vi.hoisted(() => {
   const values = new Map<string, string>();
@@ -21,6 +22,11 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 
 const { useAgentStore } = await import("@/modules/agents/agent-store");
 const { useSkillsStore } = await import("@/modules/extensions/skills-store");
+
+function sentSkillTool() {
+  const tools = mocks.run.mock.calls[0][0].tools as ProviderToolDefinition[];
+  return tools.find((tool) => tool.function.name === "use_skill")?.function;
+}
 
 function skill(overrides: Partial<SkillRecord> = {}): SkillRecord {
   return {
@@ -184,36 +190,33 @@ describe("skills on a request", () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith("materialize_pi_skills", expect.anything());
   });
 
-  it("advertises loadable Skills in the prompt without their instructions", async () => {
+  it("advertises loadable Skills once in the tool schema", async () => {
     useSkillsStore.setState({ skills: [skill()], modelInvocationDefault: true });
     await useAgentStore.getState().startSession({ continueSessionId: null, projectPath: "", model: "test", prompt: "Hello" });
     const sent = mocks.run.mock.calls[0][0].prompt as string;
-    expect(sent).toContain("<available_skills>");
-    expect(sent).toContain("<name>pdf-tools</name>");
-    expect(sent).toContain("Extract text from PDFs.");
-    // The body arrives only through the tool, so it must not be in the prompt.
-    expect(sent).not.toContain("Read the reference first.");
+    expect(sent).toBe("Hello");
+    expect(sentSkillTool()?.description).toContain("pdf-tools: Extract text from PDFs.");
+    expect(sentSkillTool()?.description).not.toContain("Read the reference first.");
   });
 
   it("advertises nothing when the model default is manual only", async () => {
     useSkillsStore.setState({ skills: [skill()], modelInvocationDefault: false });
     await useAgentStore.getState().startSession({ continueSessionId: null, projectPath: "", model: "test", prompt: "Hello" });
     const sent = mocks.run.mock.calls[0][0].prompt as string;
-    expect(sent).not.toContain("<available_skills>");
+    expect(sentSkillTool()).toBeUndefined();
     expect(sent).not.toContain("Read the reference first.");
   });
 
   it("advertises a Skill that opted in while the default stays manual", async () => {
     useSkillsStore.setState({ skills: [skill({ modelInvocable: true })], modelInvocationDefault: false });
     await useAgentStore.getState().startSession({ continueSessionId: null, projectPath: "", model: "test", prompt: "Hello" });
-    expect(mocks.run.mock.calls[0][0].prompt).toContain("<name>pdf-tools</name>");
+    expect(sentSkillTool()?.parameters).toMatchObject({ properties: { name: { enum: ["pdf-tools"] } } });
   });
 
   it("hides a Skill that opted out while the default allows the model", async () => {
     useSkillsStore.setState({ skills: [skill({ modelInvocable: false })], modelInvocationDefault: true });
     await useAgentStore.getState().startSession({ continueSessionId: null, projectPath: "", model: "test", prompt: "Hello" });
-    const sent = mocks.run.mock.calls[0][0].prompt as string;
-    expect(sent).not.toContain("<available_skills>");
+    expect(sentSkillTool()).toBeUndefined();
   });
 
   it("still applies a manual-only Skill when the user selects it", async () => {
@@ -222,11 +225,11 @@ describe("skills on a request", () => {
     expect(mocks.run.mock.calls[0][0].prompt).toContain("Read the reference first.");
   });
 
-  it("does not advertise a Skill already applied to the request", async () => {
+  it("applies a selected Skill without adding a second catalogue to the prompt", async () => {
     useSkillsStore.setState({ skills: [skill()], modelInvocationDefault: true, pendingTurnSkillIds: { "new-chat": [skill().id] } });
     await useAgentStore.getState().startSession({ continueSessionId: null, projectPath: "", model: "test", prompt: "Hello" });
     const sent = mocks.run.mock.calls[0][0].prompt as string;
-    // Applied: full instructions inline, not also offered as loadable.
+    // Applied instructions are included directly in the turn.
     expect(sent).toContain("Read the reference first.");
     expect(sent).not.toContain("<available_skills>");
   });

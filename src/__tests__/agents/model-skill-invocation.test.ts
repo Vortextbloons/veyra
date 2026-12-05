@@ -50,7 +50,7 @@ function bridge(onSkillUsed?: (invocation: { id: string; slug: string }) => void
 }
 
 function callTool(name: string, args: Record<string, unknown>) {
-  return { title: "veyra_tool", placeholder: JSON.stringify({ name, arguments: args }) };
+  return { title: "veyra_tool", placeholder: JSON.stringify({ id: "call", name, arguments: args }) };
 }
 
 beforeEach(() => {
@@ -89,7 +89,7 @@ describe("model-loaded skills", () => {
       modelInvocationDefault: true,
     });
     const tool = bridge().tools.find((item) => item.function.name === USE_SKILL_TOOL_NAME);
-    expect(tool?.function.parameters).toMatchObject({ properties: { name: { enum: ["pdf-tools", "notes"] } } });
+    expect(tool?.function.parameters).toMatchObject({ properties: { name: { enum: ["notes", "pdf-tools"] } } });
   });
 
   it("offers no tool when the library is empty", () => {

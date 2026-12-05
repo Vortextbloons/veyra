@@ -46,8 +46,15 @@ export default function (pi) {
       parameters: tool.parameters,
       async execute(toolCallId, args, signal, _update, ctx) {
         if (signal?.aborted) throw new Error("Cancelled");
-        const response = await ctx.ui.input(HOST_TOOL_REQUEST_TITLE, JSON.stringify({ id: toolCallId, name: tool.name, arguments: args }));
-        if (response === undefined) throw new Error("Tool request cancelled");
+        const response = await ctx.ui.input(
+          HOST_TOOL_REQUEST_TITLE,
+          JSON.stringify({ id: toolCallId, name: tool.name, arguments: args }),
+          signal ? { signal } : undefined,
+        );
+        if (signal?.aborted || response === undefined) throw new Error("Tool request cancelled");
+        // The host reserves this prefix for execution errors and denials.
+        // Throwing lets Pi mark the tool result as an error for the model.
+        if (response.startsWith("Tool failed: ")) throw new Error(response);
         return { content: [{ type: "text", text: response }], details: {} };
       },
     });

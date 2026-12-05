@@ -176,6 +176,7 @@ const ToolActivityGroup = memo(function ToolActivityGroup({ label, turns }: { la
 });
 
 export const AgentActivityCard = memo(function AgentActivityCard({ turn }: { turn: AgentChatTurnModel }) {
+  const [expanded, setExpanded] = useState(false);
   const isTool = turn.kind === "tool";
   const servers = useExtensionsStore((state) => isTool && turn.title?.startsWith("mcp_") ? state.mcpServers : undefined);
   const isFailed = turn.toolStatus === "failed";
@@ -186,7 +187,7 @@ export const AgentActivityCard = memo(function AgentActivityCard({ turn }: { tur
   const timestamp = activityTimestamp(turn.at);
 
   return (
-    <details className="group/activity min-w-0 text-[var(--color-text-dim)]">
+    <details onToggle={(event) => setExpanded(event.currentTarget.open)} className="group/activity min-w-0 text-[var(--color-text-dim)]">
       <summary className="flex min-h-6 cursor-pointer list-none items-center gap-2 rounded text-[12px] transition-colors hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30 [&::-webkit-details-marker]:hidden">
         {isTool ? <ToolActivityIcon title={turn.title} className={iconClass} /> : <Sparkles className={iconClass} />}
         <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
@@ -200,7 +201,7 @@ export const AgentActivityCard = memo(function AgentActivityCard({ turn }: { tur
         {timestamp && <time className="shrink-0 text-[11px] opacity-60">{timestamp}</time>}
         <ChevronRight className="size-3 shrink-0 opacity-50 transition-transform group-open/activity:rotate-90" />
       </summary>
-      {turn.content && (
+      {expanded && turn.content && (
         <pre className="mb-1 mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 font-mono text-[11.5px] leading-relaxed text-[var(--color-text-dim)]">
           {turn.content}
         </pre>

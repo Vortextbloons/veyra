@@ -14,7 +14,6 @@ import {
   X,
 } from "lucide-react";
 import { DialogSurface } from "@/components/dialog-surface";
-import { HighlightedCode } from "@/components/ui/highlighted-code";
 import {
   artifactDownloadName,
   artifactByteLength,
@@ -28,6 +27,9 @@ import type { HtmlPreview } from "@/modules/chat/html-preview";
 
 const MarkdownRenderer = lazy(() =>
   import("@/components/markdown-renderer").then((module) => ({ default: module.MarkdownRenderer })),
+);
+const HighlightedCode = lazy(() =>
+  import("@/components/ui/highlighted-code").then((module) => ({ default: module.HighlightedCode })),
 );
 type ArtifactBlockProps = {
   artifact: Artifact;

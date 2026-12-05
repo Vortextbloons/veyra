@@ -149,4 +149,14 @@ describe("agent session context", () => {
     expect(agentSessionPrompt(null, "New task")).toBe("New task");
     expect(agentSessionPrompt(previous, "x".repeat(100), 10)).toBe("x".repeat(100));
   });
+  it("stops reading old events when recent history fills the budget", () => {
+    const previous = session("a", "/project");
+    const oldEvent = previous.events[0];
+    const readOldEvent = vi.fn(() => "Old event");
+    Object.defineProperty(oldEvent, "detail", { get: readOldEvent });
+    previous.events[1].detail = "x".repeat(10_000);
+
+    expect(agentSessionPrompt(previous, "Next task", 512).length).toBe(2048);
+    expect(readOldEvent).not.toHaveBeenCalled();
+  });
 });

@@ -26,7 +26,7 @@ vi.mock("@/stores/settings-store", () => ({
   },
 }));
 
-import { runPostChatModelPipeline } from "@/lib/lm-model-session";
+import { prepareAgentLmStudioModel, runPostChatModelPipeline } from "@/lib/lm-model-session";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -82,5 +82,34 @@ describe("runPostChatModelPipeline provider routing", () => {
 
     expect(mocks.prepareProviderModel).not.toHaveBeenCalled();
     expect(mocks.loadLmStudioModelDirect).toHaveBeenCalled();
+  });
+});
+
+describe("LM Studio agent model reuse", () => {
+  it("keeps the matching context warm and unloads other instances", async () => {
+    mocks.fetchLoadedLmStudioModelInstancesDirect.mockResolvedValue([
+      { modelId: "agent-model", instanceId: "warm", contextLength: 8192 },
+      { modelId: "agent-model", instanceId: "duplicate", contextLength: 4096 },
+      { modelId: "other-model", instanceId: "other", contextLength: 8192 },
+    ]);
+
+    await prepareAgentLmStudioModel("agent-model", 8192);
+
+    expect(mocks.fetchLoadedLmStudioModelInstancesDirect).toHaveBeenCalledOnce();
+    expect(mocks.unloadLmStudioModelDirect.mock.calls).toEqual([["duplicate"], ["other"]]);
+    expect(mocks.loadLmStudioModelDirect).not.toHaveBeenCalled();
+  });
+
+  it("reloads after a cached instance is replaced or its context changes", async () => {
+    mocks.fetchLoadedLmStudioModelInstancesDirect
+      .mockResolvedValueOnce([{ modelId: "agent-model", instanceId: "warm", contextLength: 8192 }])
+      .mockResolvedValueOnce([{ modelId: "agent-model", instanceId: "warm", contextLength: 2048 }])
+      .mockResolvedValueOnce([]);
+
+    await prepareAgentLmStudioModel("agent-model", 8192);
+    await prepareAgentLmStudioModel("agent-model", 8192);
+
+    expect(mocks.unloadLmStudioModelDirect).toHaveBeenCalledWith("warm");
+    expect(mocks.loadLmStudioModelDirect.mock.calls).toEqual([["agent-model", { contextLength: 8192 }]]);
   });
 });

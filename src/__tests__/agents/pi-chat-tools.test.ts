@@ -79,6 +79,14 @@ describe("Pi host tool routing", () => {
     expect(await tools.handle(request("web_search", { query: "test" }))).toBeUndefined();
     expect(mocks.search).not.toHaveBeenCalled();
   });
+  it("keeps tool declaration order stable and rejects array arguments", async () => {
+    const tools = bridge();
+    const names = tools.tools.map((tool) => tool.function.name);
+    expect(names).toEqual([...names].sort());
+    const malformed = { title: "veyra_tool", placeholder: JSON.stringify({ id: "call", name: "web_search", arguments: [] }) };
+    expect(await tools.handle(malformed)).toContain("Invalid tool arguments");
+    expect(mocks.search).not.toHaveBeenCalled();
+  });
   it("attaches validated rich output and observes settings changes", async () => {
     const onOutput = vi.fn();
     const tools = createPiChatTools({ sessionId: "session", scopeId: "session", signal: new AbortController().signal, webSearchEnabled: false, onOutput });

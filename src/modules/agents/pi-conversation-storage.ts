@@ -14,6 +14,10 @@ function sessionToConversation(
   previousSession: AgentSession | undefined,
 ): Conversation {
   const id = session.sourceConversationId ?? session.id;
+  // Live checkpoints update the transcript without rewriting the sidebar index.
+  const updatedAt = session.endedAt ??
+    (session.status === "running" && previousSession?.status === "running" ? existing?.updatedAt : undefined) ??
+    Date.now();
   const existingMessages = new Map(existing?.messages.map((message) => [message.id, message]));
   const eventTimes = new Map(session.events.map((event) => [event.id, event.at]));
   const messages: ChatMessage[] =
@@ -44,7 +48,7 @@ function sessionToConversation(
     title: session.title,
     messages,
     createdAt: existing?.createdAt ?? session.startedAt,
-    updatedAt: session.endedAt ?? Date.now(),
+    updatedAt,
     projectId: session.projectId,
     agentSession: {
       ...session,

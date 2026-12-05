@@ -18,7 +18,6 @@ pub(crate) static RUNNING_AGENT_STDIN: LazyLock<Mutex<HashMap<String, std::proce
 
 pub(crate) struct PiAgentOutput {
     pub(crate) exit_status: std::process::ExitStatus,
-    pub(crate) stdout: String,
     pub(crate) stderr: String,
 }
 

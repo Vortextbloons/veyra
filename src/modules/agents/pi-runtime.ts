@@ -72,7 +72,6 @@ export async function runPiAgent(
   const signal = options?.signal;
   if (signal?.aborted) {
     return {
-      stdout: "",
       stderr: "Agent run aborted",
       exitCode: 1,
     };
@@ -116,7 +115,6 @@ export async function runPiAgent(
     cleanup();
     void stopPiAgent(input.sessionId).catch(() => undefined);
     finish({
-      stdout: "",
       stderr: "Agent run aborted",
       exitCode: 1,
     });

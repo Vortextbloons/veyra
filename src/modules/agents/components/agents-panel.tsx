@@ -9,6 +9,7 @@ import { PiQuestion } from "../pi-questions";
 import { PermissionRequestCards } from "@/modules/permissions/components/permission-request-card";
 import { useProjectStore } from "@/modules/projects/project-store";
 import { useAgentStore } from "../agent-store";
+import { useShallow } from "zustand/react/shallow";
 
 type AgentsPanelProps = {
   sessions?: AgentSession[]; activeSessionId: string | null; runtimeAvailable: boolean | null;
@@ -20,8 +21,11 @@ type AgentsPanelProps = {
 };
 
 export function AgentsPanel({ sessions, activeSessionId, runtimeAvailable, projectPath, onProjectPathChange, onCheckRuntime, onRetryRequest, composer, connection, onSuggestion }: AgentsPanelProps) {
-  const active = useAgentStore((state) => (sessions ?? state.sessions).find((session) => session.id === activeSessionId) ?? null);
-  const empty = !active || active.events.length === 0;
+  const active = useAgentStore(useShallow((state) => {
+    const session = (sessions ?? state.sessions).find((item) => item.id === activeSessionId);
+    return session ? { id: session.id, title: session.title, empty: session.events.length === 0 } : null;
+  }));
+  const empty = active?.empty ?? true;
   const running = useAgentStore((state) => (sessions ?? state.sessions).some((session) => session.status === "running" && session.projectPath === projectPath));
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const projects = useProjectStore((state) => state.projects);
@@ -40,7 +44,7 @@ export function AgentsPanel({ sessions, activeSessionId, runtimeAvailable, proje
         <span>{runtimeAvailable === null ? "Checking chat runtime…" : "Pi is unavailable. Install Pi or check that it is on your PATH, then retry."}</span>
         <button className="flex items-center gap-2" onClick={onCheckRuntime}><RefreshCw size={13} />Retry</button>
       </div>}
-      {!empty && active ? <AgentOutputView key={active.id} session={active} onFollowUp={onSuggestion} onRetry={onRetryRequest} /> : <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-6 pb-8 pt-8 text-center">
+      {!empty && active ? <ActiveAgentOutput key={active.id} sessions={sessions} activeSessionId={active.id} onFollowUp={onSuggestion} onRetry={onRetryRequest} /> : <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-6 pb-8 pt-8 text-center">
         <h2 className="text-[clamp(24px,3vw,32px)] font-normal leading-tight tracking-tight text-[var(--color-text)]">What's on your mind today?</h2>
       </div>}
       <PiQuestion sessionId={activeSessionId} />
@@ -56,6 +60,25 @@ export function AgentsPanel({ sessions, activeSessionId, runtimeAvailable, proje
         </div>
       </div>}
     </section>
-    {inspectorOpen && projectPath && <AgentInspector projectPath={projectPath} session={active} />}
+    {inspectorOpen && projectPath && <ActiveAgentInspector sessions={sessions} activeSessionId={activeSessionId} projectPath={projectPath} />}
   </main>;
+}
+
+type SessionSelection = Pick<AgentsPanelProps, "sessions" | "activeSessionId">;
+
+function useSelectedSession({ sessions, activeSessionId }: SessionSelection) {
+  return useAgentStore((state) => (sessions ?? state.sessions).find((session) => session.id === activeSessionId) ?? null);
+}
+
+function ActiveAgentOutput({ onFollowUp, onRetry, ...selection }: SessionSelection & {
+  onFollowUp: AgentsPanelProps["onSuggestion"];
+  onRetry: AgentsPanelProps["onRetryRequest"];
+}) {
+  const session = useSelectedSession(selection);
+  return session && <AgentOutputView session={session} onFollowUp={onFollowUp} onRetry={onRetry} />;
+}
+
+function ActiveAgentInspector({ projectPath, ...selection }: SessionSelection & { projectPath: string }) {
+  const session = useSelectedSession(selection);
+  return <AgentInspector projectPath={projectPath} session={session} />;
 }

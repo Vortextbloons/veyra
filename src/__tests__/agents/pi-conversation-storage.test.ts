@@ -132,6 +132,23 @@ describe("encrypted Pi conversation history", () => {
     expect(saved?.messages.map((message) => message.content)).toEqual(["Question", "Answer"]);
   });
 
+  it("saves live checkpoints without rewriting the sidebar index", () => {
+    useAgentStore.setState({ sessions: [session] });
+    flushPiConversations();
+    mocks.saveIndex.mockClear();
+    const first = useChatStore.getState().loadedConversations[session.id];
+    const events = [...session.events, { id: "more", type: "output" as const, title: "Pi stream", detail: "More", at: 3 }];
+    useAgentStore.setState({ sessions: [{ ...session, events }] });
+    flushPiConversations();
+    const checkpoint = useChatStore.getState().loadedConversations[session.id];
+    expect(checkpoint.messages.at(-1)?.content).toContain("More");
+    expect(checkpoint.updatedAt).toBe(first.updatedAt);
+    expect(mocks.saveIndex).not.toHaveBeenCalled();
+
+    useAgentStore.setState({ sessions: [{ ...session, events, status: "ready", endedAt: first.updatedAt + 1 }] });
+    expect(mocks.saveIndex).toHaveBeenCalledOnce();
+  });
+
   it("persists a renamed chat and its Pi session title", () => {
     useAgentStore.setState({ sessions: [{ ...session, status: "stopped" }] });
     useAgentStore.getState().renameChat(session.id, "  Renamed chat  ");
