@@ -8,7 +8,7 @@ import { RecentChats } from "@/components/recent-chats";
 import { ChatPanel } from "@/app/components/chat-panel";
 import { abortAgentRuns } from "@/lib/agent-run-control";
 import { abortActiveMemoryExtractions } from "@/modules/memory/memory-service";
-import type { ContextStats, RecentChatsItem } from "@/modules/chat/chat-types";
+import type { RecentChatsItem } from "@/modules/chat/chat-types";
 import { DialogSurface } from "@/components/dialog-surface";
 import { ShutdownOverlay } from "@/app/components/shutdown-overlay";
 import { registerAppShutdownHandler } from "@/lib/app-shutdown";
@@ -29,7 +29,6 @@ import { useIsFeatureAvailable } from "@/lib/connectivity/useConnectivity";
 import { ensureSettingsHydrated, useSettingsStore } from "@/stores/settings-store";
 import { useConnectivityStore } from "@/stores/connectivity-store";
 import { installUiScaleShortcuts } from "@/lib/ui-scale";
-import { useChatContextPanel } from "@/hooks/use-chat-context-panel";
 import { useChatPipeline } from "@/hooks/use-chat-pipeline";
 import { useAgentDispatch } from "@/hooks/use-agent-dispatch";
 import { useAgentStore } from "@/modules/agents/agent-store";
@@ -141,27 +140,6 @@ function App() {
   // ── Hooks ────────────────────────────────────────────────────────────────
 
   const agent = useAgentDispatch();
-
-  const {
-    displayContextStats,
-    resolvedContextLength,
-    resolvedReservedOutputTokens,
-    supportsImages,
-  } = useChatContextPanel({ activeAgentSession: agent.activeAgentSession });
-
-  // New chats have no conversation yet — still show the context meter at 0%.
-  const composerContextStats: ContextStats = useMemo(
-    () =>
-      displayContextStats ?? {
-        estimatedTokens: 0,
-        contextLimit: resolvedContextLength,
-        percentUsed: 0,
-        includedMessages: 0,
-        droppedMessages: 0,
-        reservedOutputTokens: resolvedReservedOutputTokens,
-      },
-    [displayContextStats, resolvedContextLength, resolvedReservedOutputTokens],
-  );
 
   const pipeline = useChatPipeline({
     projectId: activeProjectId ?? undefined,
@@ -309,15 +287,12 @@ function App() {
             onModelChange={setSelectedModel}
             favoriteModels={pipelineRest.favoriteModels}
             onToggleFavorite={(id) => useSettingsStore.getState().toggleFavoriteModel(id)}
-            supportsImages={supportsImages}
             sidebarsCollapsed={sidebarsCollapsed}
-            contextStats={composerContextStats}
             webSearchEnabled={webSearchEnabled}
             onWebSearchChange={setWebSearchEnabled}
             webSearchDisabled={!webSearchAvailability.available}
             webSearchDisabledReason={webSearchAvailability.reason}
             modelLoadProgress={pipelineRest.modelLoadProgress}
-            agentSessions={agent.agentSessions}
             activeAgentSessionId={agent.activeAgentSessionId}
             agentRuntimeAvailable={agent.agentRuntimeAvailable}
             agentProjectPath={agent.agentProjectPath}
@@ -325,7 +300,7 @@ function App() {
             onAgentRuntimeCheck={() => void agent.checkAgentRuntime()}
             onAgentSessionStop={agent.stopAgentSession}
             onRetryRequest={(turn) => {
-              const session = agent.agentSessions.find((item) => item.id === agent.activeAgentSessionId);
+              const session = useAgentStore.getState().sessions.find((item) => item.id === agent.activeAgentSessionId);
               const source = session?.events.find((event) => event.id === turn.id);
               if (!source) return;
               pipelineRest.handleRetry({

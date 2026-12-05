@@ -1,16 +1,17 @@
-import { useEffect, useRef, useMemo, useState } from "react";
+import { memo, useEffect, useRef, useMemo, useState } from "react";
 import { ChevronRight, Sparkles, Wrench } from "lucide-react";
 import type { AgentSession } from "@/modules/agents/agent-types";
 import { AgentChatTurn } from "@/modules/agents/components/agent-chat-turn";
-import { buildAgentChatTurns, reuseAgentChatTurns, type AgentChatTurnModel } from "@/modules/agents/agent-chat-turns";
+import { createAgentTranscriptProjection, type AgentChatTurnModel } from "@/modules/agents/agent-chat-turns";
 import { activityTimestamp, describeToolCall, describeToolGroup } from "@/modules/agents/tool-activity";
 import { ToolActivityIcon } from "@/modules/agents/components/tool-activity-icon";
+import { useExtensionsStore } from "@/modules/extensions/extensions-store";
 
 type ActivityRow =
   | { kind: "turn"; id: string; turn: AgentChatTurnModel }
   | { kind: "group"; id: string; label: string; turns: AgentChatTurnModel[] };
 
-/** Consecutive tool calls become one summary line followed by compact rows. */
+/** Consecutive tool calls share a collapsible activity summary. */
 function collectActivityRows(turns: AgentChatTurnModel[]): ActivityRow[] {
   const rows: ActivityRow[] = [];
   for (let index = 0; index < turns.length; index += 1) {
@@ -38,6 +39,26 @@ function collectActivityRows(turns: AgentChatTurnModel[]): ActivityRow[] {
   return rows;
 }
 
+function createActivityRowsSelector() {
+  let previousTurns: AgentChatTurnModel[] = [];
+  let rows: ActivityRow[] = [];
+  return (turns: AgentChatTurnModel[]) => {
+    if (turns === previousTurns) return rows;
+    const tail = turns.at(-1);
+    if (
+      tail && tail.kind !== "tool" && previousTurns.at(-1)?.kind !== "tool" &&
+      turns.length === previousTurns.length &&
+      turns.every((turn, index) => index === turns.length - 1 || turn === previousTurns[index])
+    ) {
+      rows = [...rows.slice(0, -1), { kind: "turn", id: tail.id, turn: tail }];
+    } else {
+      rows = collectActivityRows(turns);
+    }
+    previousTurns = turns;
+    return rows;
+  };
+}
+
 export function AgentOutputView({
   session,
   onFollowUp,
@@ -60,13 +81,12 @@ export function AgentOutputView({
     }
   }, [session.events]);
 
-  const turns = useMemo(() => buildAgentChatTurns(session.events, session.model), [session.events, session.model]);
-  const [projected, setProjected] = useState(() => ({ source: turns, stable: turns }));
-  const stableTurns = projected.source === turns ? projected.stable : reuseAgentChatTurns(turns, projected.stable);
-  if (projected.source !== turns) setProjected({ source: turns, stable: stableTurns });
+  const projectTurns = useMemo(createAgentTranscriptProjection, []);
+  const selectRows = useMemo(createActivityRowsSelector, []);
+  const turns = projectTurns(session.events, session.model);
   const hasAssistantAfterLastPrompt = turns.at(-1)?.role === "assistant";
   const showWorkingTurn = isRunning && !hasAssistantAfterLastPrompt;
-  const lastTurnId = stableTurns.at(-1)?.id;
+  const lastTurnId = turns.at(-1)?.id;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -83,20 +103,10 @@ export function AgentOutputView({
         }}
         className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
       >
-        <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-3 px-5 pb-8 pt-6">
-          {collectActivityRows(stableTurns).map((row) => {
+        <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-3 px-8 pb-8 pt-6">
+          {selectRows(turns).map((row) => {
             if (row.kind === "group") {
-              return (
-                <div key={row.id} className="flex flex-col gap-0.5">
-                  <div className="flex min-h-6 items-center gap-2 text-[11.5px] text-[var(--color-text-dim)]/80">
-                    <Wrench className="size-3.5 shrink-0" />
-                    <span className="truncate">{row.label}</span>
-                  </div>
-                  {row.turns.map((turn) => (
-                    <AgentActivityCard key={turn.id} turn={turn} />
-                  ))}
-                </div>
-              );
+              return <ToolActivityGroup key={row.id} label={row.label} turns={row.turns} />;
             }
             return (
               <div key={row.id}>
@@ -133,12 +143,40 @@ export function AgentOutputView({
   );
 }
 
-export function AgentActivityCard({ turn }: { turn: AgentChatTurnModel }) {
+function ToolActivityGroup({ label, turns }: { label: string; turns: AgentChatTurnModel[] }) {
+  const [hasOpened, setHasOpened] = useState(false);
+  return (
+    <details onToggle={(event) => {
+      if (event.currentTarget.open) setHasOpened(true);
+    }} className="group/tools min-w-0 text-[var(--color-text-dim)]">
+      <summary className="flex min-h-7 cursor-pointer list-none items-center gap-2 rounded text-xs transition-colors hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30 [&::-webkit-details-marker]:hidden">
+        <Wrench className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
+        {turns.some((turn) => turn.toolStatus === "failed") && (
+          <span
+            title="Contains failed tool calls"
+            aria-label="Contains failed tool calls"
+            className="size-1.5 shrink-0 rounded-full bg-red-400/80"
+          />
+        )}
+        <ChevronRight className="size-3 shrink-0 opacity-50 transition-transform group-open/tools:rotate-90" aria-hidden="true" />
+      </summary>
+      {hasOpened && <div className="ml-1.5 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--color-border)] pl-3">
+        {turns.map((turn) => (
+          <AgentActivityCard key={turn.id} turn={turn} />
+        ))}
+      </div>}
+    </details>
+  );
+}
+
+export const AgentActivityCard = memo(function AgentActivityCard({ turn }: { turn: AgentChatTurnModel }) {
   const isTool = turn.kind === "tool";
+  const servers = useExtensionsStore((state) => isTool && turn.title?.startsWith("mcp_") ? state.mcpServers : undefined);
   const isFailed = turn.toolStatus === "failed";
   const iconClass = `size-3.5 shrink-0 ${isFailed ? "text-red-300/80" : "opacity-70"}`;
   const label = isTool
-    ? describeToolCall(turn.title, turn.toolArgs, turn.content)
+    ? describeToolCall(turn.title, turn.toolArgs, turn.content, servers)
     : turn.title ?? "Step";
   const timestamp = activityTimestamp(turn.at);
 
@@ -146,7 +184,7 @@ export function AgentActivityCard({ turn }: { turn: AgentChatTurnModel }) {
     <details className="group/activity min-w-0 text-[var(--color-text-dim)]">
       <summary className="flex min-h-6 cursor-pointer list-none items-center gap-2 rounded text-[12px] transition-colors hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30 [&::-webkit-details-marker]:hidden">
         {isTool ? <ToolActivityIcon title={turn.title} className={iconClass} /> : <Sparkles className={iconClass} />}
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
         {isFailed && (
           <span
             title="Tool failed"
@@ -164,4 +202,4 @@ export function AgentActivityCard({ turn }: { turn: AgentChatTurnModel }) {
       )}
     </details>
   );
-}
+});

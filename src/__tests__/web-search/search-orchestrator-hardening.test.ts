@@ -120,7 +120,64 @@ describe("search orchestration hardening", () => {
     });
     const fetchedUrls = mocks.fetch.mock.calls.flatMap((call) => call[0] as string[]);
     expect(fetchedUrls).toContain("https://arxiv.org/abs/9999");
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
     expect(bundle.sources[0]?.url).toBe("https://arxiv.org/abs/9999");
+  });
+
+  it("uses available supplementary results after five seconds on a stalled primary search", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    try {
+      mocks.settings.webSearchFetchEnabled = false;
+      mocks.engine.mockImplementation(() => new Promise(() => {}));
+      mocks.arxiv.mockResolvedValue([paper()]);
+      const pending = runSearch("transformer papers", {
+        request: { query: "transformer papers", intent: "academic" },
+      });
+      const check = expect(pending).resolves.toMatchObject({
+        sources: [expect.objectContaining({ url: "https://arxiv.org/abs/9999" })],
+        diagnostics: { fallbackUsed: true },
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await check;
+      await vi.advanceTimersByTimeAsync(7_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tries Wikipedia for a general query when primary search is unavailable", async () => {
+    mocks.engine.mockRejectedValue("The local search engine timed out.");
+    mocks.wikipedia.mockResolvedValue([result("wiki", 0, {
+      url: "https://en.wikipedia.org/wiki/Plate_tectonics",
+    })]);
+    const bundle = await runSearch("plate tectonics");
+    expect(mocks.wikipedia).toHaveBeenCalledTimes(1);
+    expect(bundle.sources[0]?.id).toBe("wiki");
+    expect(bundle.diagnostics?.fallbackUsed).toBe(true);
+  });
+
+  it("distinguishes engine errors from a search with no matches", async () => {
+    mocks.engine.mockRejectedValueOnce("The local search engine timed out.");
+    await expect(runSearch("plate tectonics")).rejects.toThrow("The local search engine timed out.");
+    mocks.engine.mockResolvedValueOnce([]);
+    await expect(runSearch("plate tectonics")).rejects.toThrow("The search returned no matching results.");
+  });
+
+  it("returns snippets when page extraction stalls", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.fetch.mockImplementation(() => new Promise(() => {}));
+      const pending = runSearch("browser releases");
+      const check = expect(pending).resolves.toMatchObject({
+        sources: expect.arrayContaining([expect.objectContaining({ snippet: "Useful evidence" })]),
+        fetchedPages: [],
+        diagnostics: { degraded: true },
+      });
+      await vi.advanceTimersByTimeAsync(3_100);
+      await check;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("continues with direct sources when the engine fails and reports degradation", async () => {

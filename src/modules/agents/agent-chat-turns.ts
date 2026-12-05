@@ -41,9 +41,17 @@ export function buildAgentChatTurns(
   events: AgentEvent[],
   model?: string,
 ): AgentChatTurnModel[] {
-  const turns: AgentChatTurnModel[] = [];
+  return projectAgentChatTurns(events, model).turns;
+}
+
+function projectAgentChatTurns(
+  events: AgentEvent[],
+  model?: string,
+  prefix: AgentChatTurnModel[] = [],
+  previousEventType: AgentEvent["type"] | null = null,
+) {
+  const turns = prefix.slice();
   const toolTurnIndexByCallId = new Map<string, number>();
-  let previousEventType: AgentEvent["type"] | null = null;
 
   for (const evt of events) {
     if (evt.htmlPreview) {
@@ -70,11 +78,12 @@ export function buildAgentChatTurns(
       if (
         isAssistantReplyTurn(last) &&
         (previousEventType === "output" || previousEventType === "reasoning")
-      ) {        last.content =
-          previousEventType === "output"
-            ? [last.content, content].filter(Boolean).join("\n\n")
-            : content;
-        last.animate = last.animate || shouldAnimateAgentText(evt);
+      ) {
+        turns[turns.length - 1] = {
+          ...last,
+          content: previousEventType === "output" ? [last.content, content].filter(Boolean).join("\n\n") : content,
+          animate: last.animate || shouldAnimateAgentText(evt),
+        };
       } else {
         turns.push({
           id: evt.id,
@@ -104,7 +113,10 @@ export function buildAgentChatTurns(
       const last = turns.at(-1);
       if (isAssistantReplyTurn(last) && previousEventType === "reasoning") {
         if (chunk) {
-          last.reasoning = [last.reasoning, chunk].filter(Boolean).join("\n\n");
+          turns[turns.length - 1] = {
+            ...last,
+            reasoning: [last.reasoning, chunk].filter(Boolean).join("\n\n"),
+          };
         }
       } else {
         turns.push({
@@ -168,7 +180,39 @@ export function buildAgentChatTurns(
     }
   }
 
-  return turns;
+  return { turns, previousEventType };
+}
+
+/** Cache the immutable prefix while the store rewrites the live text event. */
+export function createAgentTranscriptProjection() {
+  let previousEvents: AgentEvent[] = [];
+  let previousModel: string | undefined;
+  let prefix: AgentChatTurnModel[] = [];
+  let previousEventType: AgentEvent["type"] | null = null;
+  let turns: AgentChatTurnModel[] = [];
+  return (events: AgentEvent[], model?: string) => {
+    if (events === previousEvents && model === previousModel) return turns;
+    const tail = events.at(-1);
+    const isLiveTail = tail && ((tail.type === "output" && tail.title === "Pi stream") || tail.type === "reasoning");
+    if (isLiveTail) {
+      const samePrefix = model === previousModel && events.length === previousEvents.length &&
+        events.every((event, index) => index === events.length - 1 || event === previousEvents[index]);
+      const previousTail = previousEvents.at(-1);
+      const reusePrefix = samePrefix && previousTail &&
+        ((previousTail.type === "output" && previousTail.title === "Pi stream") || previousTail.type === "reasoning");
+      if (!reusePrefix) {
+        const history = projectAgentChatTurns(events.slice(0, -1), model);
+        prefix = reuseAgentChatTurns(history.turns, turns);
+        previousEventType = history.previousEventType;
+      }
+      turns = projectAgentChatTurns([tail], model, prefix, previousEventType).turns;
+    } else {
+      turns = reuseAgentChatTurns(buildAgentChatTurns(events, model), turns);
+    }
+    previousEvents = events;
+    previousModel = model;
+    return turns;
+  };
 }
 
 /**

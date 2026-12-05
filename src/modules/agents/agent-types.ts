@@ -71,6 +71,8 @@ export type StartAgentSessionInput = {
   displayPrompt?: string;
   /** Captured at dispatch, so navigation cannot redirect a queued follow-up. */
   continueSessionId?: string | null;
+  signal?: AbortSignal;
+  onSessionStarted?: (id: string) => void;
   /** Accepted only for older callers; execution always uses unified Chat. */
   mode?: AgentMode;
   projectPath: string;

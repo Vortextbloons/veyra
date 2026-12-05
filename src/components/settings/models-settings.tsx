@@ -10,11 +10,12 @@ import {
   SettingsCard,
   SettingsHeader,
   SettingsPanel,
+  SettingsSectionPane,
   settingsButtonClass,
   settingsTextareaClass,
 } from "./settings-ui";
 
-export function ModelsSettings() {
+export function ModelsSettings({ activeSection = "local" }: { activeSection?: string }) {
   const providers = useProviderStore((s) => s.providers);
   const selectedProvider = useProviderStore((s) => s.selectedProvider);
   const models = useProviderStore((s) => s.models);
@@ -51,7 +52,6 @@ export function ModelsSettings() {
   return (
     <div className="space-y-8">
       <SettingsHeader
-        title="Models"
         description="Connect a local or cloud provider. Star models from the picker in chat; advanced sampling and token settings live below."
         actions={
           <span
@@ -80,6 +80,7 @@ export function ModelsSettings() {
         }
       />
 
+      <SettingsSectionPane id="local" idPrefix="models" active={activeSection === "local"}>
       <SettingsPanel
         title="Local connection"
         description="LM Studio runs models on this machine. Prompts stay here unless you switch to a cloud provider."
@@ -149,9 +150,13 @@ export function ModelsSettings() {
           )}
         </SettingsCard>
       </SettingsPanel>
+      </SettingsSectionPane>
 
-      <CloudProvidersSettings />
+      <SettingsSectionPane id="cloud" idPrefix="models" active={activeSection === "cloud"}>
+        <CloudProvidersSettings />
+      </SettingsSectionPane>
 
+      <SettingsSectionPane id="advanced" idPrefix="models" active={activeSection === "advanced"}>
       <SettingsPanel
         title="Advanced model settings"
         description="Sampling, token budgets, and per-model overrides. Models decide how much of this they honor."
@@ -290,6 +295,7 @@ export function ModelsSettings() {
           </section>
         </div>
       </SettingsPanel>
+      </SettingsSectionPane>
     </div>
   );
 }

@@ -29,7 +29,7 @@ export function PiQuestion({ sessionId }: { sessionId: string | null }) {
 
 function QuestionForm({ question }: { question: Question }) {
   const [value, setValue] = useState("");
-  return <form className="mx-auto mb-3 w-full max-w-[1052px] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4" onSubmit={(event) => { event.preventDefault(); if (value.trim()) question.answer(value.trim()); }}>
+  return <form className="mx-auto mb-3 w-full max-w-[1400px] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4" onSubmit={(event) => { event.preventDefault(); if (value.trim()) question.answer(value.trim()); }}>
     <label className="block text-sm">{question.title}<input autoFocus value={value} onChange={(event) => setValue(event.target.value)} className="mt-3 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-sm" /></label>
     <div className="mt-3 flex flex-wrap gap-2">{question.options?.map((option) => <button type="button" key={option} className="rounded-lg bg-white/5 px-3 py-2 text-xs" onClick={() => question.answer(option)}>{option}</button>)}<button type="submit" disabled={!value.trim()} className="rounded-lg bg-white/10 px-3 py-2 text-xs">Reply</button><button type="button" onClick={() => question.answer()} className="px-3 py-2 text-xs text-[var(--color-text-dim)]">Skip</button></div>
   </form>;

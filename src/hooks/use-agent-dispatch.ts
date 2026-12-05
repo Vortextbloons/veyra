@@ -1,11 +1,24 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { useAgentStore } from "@/modules/agents/agent-store";
+import type { AgentSession } from "@/modules/agents/agent-types";
+import { shallow } from "zustand/shallow";
+import { useShallow } from "zustand/react/shallow";
 
 import { useProjectStore } from "@/modules/projects/project-store";
 
 export function useAgentDispatch() {
   const projectId = useProjectStore((state) => state.activeProjectId) ?? undefined;
-  const agentSessions = useAgentStore((state) => state.sessions);
+  const selectSessionSummaries = useMemo(() => {
+    let previous: Pick<AgentSession, "id" | "sourceConversationId" | "projectId" | "title" | "status" | "startedAt" | "endedAt">[] = [];
+    return (state: ReturnType<typeof useAgentStore.getState>) => {
+      previous = state.sessions.map(({ id, sourceConversationId, projectId, title, status, startedAt, endedAt }, index) => {
+        const summary = { id, sourceConversationId, projectId, title, status, startedAt, endedAt };
+        return shallow(summary, previous[index]) ? previous[index] : summary;
+      });
+      return previous;
+    };
+  }, []);
+  const agentSessions = useAgentStore(useShallow(selectSessionSummaries));
   const activeAgentSessionId = useAgentStore((state) => state.activeSessionId);
   const agentRuntimeAvailable = useAgentStore((state) => state.runtimeAvailable);
   const agentProjectPath = useAgentStore((state) => state.projectPath);
@@ -16,19 +29,6 @@ export function useAgentDispatch() {
   const newAgentSession = useAgentStore((state) => state.newSession);
   const stopAgentSession = useAgentStore((state) => state.stopSession);
   const deleteAgentSession = useAgentStore((state) => state.deleteSession);
-
-  const agentProjectKey = agentProjectPath.trim();
-  const visibleAgentSessions = useMemo(
-    () => agentSessions.filter((session) => session.projectId === projectId && session.projectPath.trim() === agentProjectKey),
-    [agentProjectKey, agentSessions, projectId],
-  );
-
-  const activeAgentSession = useMemo(
-    () =>
-      visibleAgentSessions.find((session) => session.id === activeAgentSessionId) ??
-      null,
-    [activeAgentSessionId, visibleAgentSessions],
-  );
 
   useEffect(() => {
     if (agentRuntimeAvailable == null) {
@@ -59,9 +59,6 @@ export function useAgentDispatch() {
     newAgentSession,
     stopAgentSession,
     deleteAgentSession,
-    agentProjectKey,
-    visibleAgentSessions,
-    activeAgentSession,
     handleAgentSessionSelect,
   };
 }

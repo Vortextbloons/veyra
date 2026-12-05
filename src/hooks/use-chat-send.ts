@@ -46,10 +46,10 @@ export function useChatSend({
     const state = useAgentStore.getState();
     if (state.runtimeAvailable !== true) return;
     const projectPath = state.projectPath.trim();
-    const scope = { projectId: projectId ?? null, projectPath };
-    if (isAgentRunActive(scope)) return;
-    if (state.sessions.some((session) => session.status === "running" && session.projectId === projectId && session.projectPath.trim() === projectPath)) return;
     const continueSessionId = state.activeSessionId;
+    const scope = { projectId: projectId ?? null, projectPath, sessionId: continueSessionId };
+    if (isAgentRunActive(scope)) return;
+    if (state.sessions.some((session) => session.id === continueSessionId && session.status === "running")) return;
     const providerBaseUrl = useProviderStore.getState().cloudProviders.find((provider) => provider.id === selectedProvider)?.baseUrl;
     const settings = useSettingsStore.getState();
     const systemPrompt = settings.getModelSettings(selectedModel).systemPrompt.trim();
@@ -57,23 +57,32 @@ export function useChatSend({
     const reasoningLevel = settings.reasoningLevelByModel[reasoningModelKey(selectedProvider, selectedModel, providerBaseUrl)] ?? settings.reasoningLevel;
     const prompt = [trimmed, ...effectiveAttachments.filter((attachment) => attachment.fileType === "text").map((attachment) => `Attached file: ${attachment.name}\n${attachment.textContent ?? ""}`)].filter(Boolean).join("\n\n");
     abortActiveMemoryExtractions();
-    void runAgentSend(scope, async (signal) => {
+    void runAgentSend(scope, async (signal, bindSession) => {
+      let sessionId: string | undefined;
       const onAbort = () => {
-        for (const session of useAgentStore.getState().sessions) {
-          if (session.status === "running" && session.projectId === projectId && session.projectPath.trim() === projectPath) useAgentStore.getState().stopSession(session.id);
-        }
+        if (sessionId) useAgentStore.getState().stopSession(sessionId);
       };
       signal.addEventListener("abort", onAbort, { once: true });
       try {
         if (signal.aborted) throw new DOMException("Chat cancelled", "AbortError");
         if (selectedProvider === "lm-studio") {
-          const { prepareAgentLmStudioModel } = await import("@/lib/lm-model-session");
-          await prepareAgentLmStudioModel(selectedModel, selectedModelContextSettings.contextLength, signal, (phase: string, percent?: number) => {
-            setModelLoadProgress(phase === "ready" ? null : { phase: phase as "unloading" | "loading", percent });
-          });
+          try {
+            const { prepareAgentLmStudioModel } = await import("@/lib/lm-model-session");
+            await prepareAgentLmStudioModel(selectedModel, selectedModelContextSettings.contextLength, signal, (phase: string, percent?: number) => {
+              setModelLoadProgress(phase === "ready" ? null : { phase: phase as "unloading" | "loading", percent });
+            });
+          } finally {
+            setModelLoadProgress(null);
+          }
         }
         if (signal.aborted) throw new DOMException("Chat cancelled", "AbortError");
         await useAgentStore.getState().startSession({
+          signal,
+          onSessionStarted: (id) => {
+            sessionId = id;
+            bindSession(id);
+            if (signal.aborted) onAbort();
+          },
           continueSessionId, projectId: projectId ?? null, projectPath,
           displayPrompt: trimmed || (effectiveAttachments.some((attachment) => attachment.fileType === "image") ? "Describe the attached image." : "Read the attached file."),
           prompt: prompt || "Describe the attached image.", model: selectedModel,
@@ -88,7 +97,6 @@ export function useChatSend({
         });
       } finally {
         signal.removeEventListener("abort", onAbort);
-        setModelLoadProgress(null);
       }
     });
   }, [projectId, selectedModel, selectedProvider, supportsImages, effectiveWebSearchEnabled, selectedModelContextSettings.contextLength, selectedModelContextSettings.reservedOutputTokens, setModelLoadProgress]);

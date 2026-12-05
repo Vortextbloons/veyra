@@ -4,7 +4,9 @@ import { useProviderStore } from "@/stores/provider-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import type { AgentSession } from "@/modules/agents/agent-types";
 
-export function useChatContextPanel({ activeAgentSession }: { activeAgentSession?: AgentSession | null }) {
+type SessionContext = Pick<AgentSession, "contextTokens" | "contextUsage"> & { eventCount: number };
+
+export function useChatContextPanel({ activeAgentSession }: { activeAgentSession?: SessionContext | null }) {
   const defaultContextLength = useSettingsStore((state) => state.defaultContextLength);
   const defaultReservedOutputTokens = useSettingsStore((state) => state.defaultReservedOutputTokens);
   const modelOverrides = useSettingsStore((state) => state.modelOverrides);
@@ -23,7 +25,7 @@ export function useChatContextPanel({ activeAgentSession }: { activeAgentSession
       firstTokenMs: activeAgentSession.contextUsage?.firstTokenMs,
       estimatedTokens, contextLimit: resolvedContextLength,
       percentUsed: resolvedContextLength > 0 ? Math.round(estimatedTokens / resolvedContextLength * 100) : 0,
-      includedMessages: activeAgentSession.events.length, droppedMessages: 0,
+      includedMessages: activeAgentSession.eventCount, droppedMessages: 0,
       reservedOutputTokens: resolvedReservedOutputTokens, includedLabel: "conversation events",
     };
   }, [activeAgentSession, resolvedContextLength, resolvedReservedOutputTokens]);

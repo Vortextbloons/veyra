@@ -11,6 +11,7 @@ import { invocationsFor, useSkillsStore } from "@/modules/extensions/skills-stor
 import { buildSkillPromptBlock } from "@/modules/extensions/skill-runtime";
 import { usePermissionStore, enabledNativeToolsForChat } from "@/modules/permissions/permission-store";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { shallow } from "zustand/shallow";
 import type {
   AgentEvent,
   AgentSession,
@@ -95,6 +96,10 @@ type AgentStore = {
   renameChat: (id: string, title: string) => void;
   importConversation: (conversation: Conversation, projectPath?: string) => void;
 };
+
+type AgentPreferences = Pick<AgentStore, "activeSessionId" | "projectPath" | "projects">;
+const preferencesStorage = createJSONStorage<AgentPreferences>(() => localStorage);
+let lastWrittenPreferences: AgentPreferences | undefined;
 
 function titleFromPrompt(prompt: string) {
   const trimmed = prompt.trim().replace(/\s+/g, " ");
@@ -455,6 +460,8 @@ export const useAgentStore = create<AgentStore>()(
     const userPrompt = input.prompt.trim();
     const selectedModel = input.model;
     const providerId = input.providerId ?? "";
+    const selectedSessionId = get().activeSessionId;
+    const targetSessionId = input.continueSessionId === undefined ? selectedSessionId : input.continueSessionId;
     const waitFor = startSessionChain;
     let unlock: () => void = () => {};
     startSessionChain = new Promise<void>((resolve) => {
@@ -466,35 +473,27 @@ export const useAgentStore = create<AgentStore>()(
       const requestedProjectPath = input.projectPath.trim();
       const matchesProject = (session: AgentSession) =>
         input.projectId === undefined || session.projectId === (input.projectId ?? undefined);
-      if (
-        get().sessions.some(
-          (session) => session.status === "running" && matchesProject(session) && session.projectPath.trim() === requestedProjectPath,
-        )
-      ) {
-        const running = get().sessions.find(
-          (session) => session.status === "running" && matchesProject(session) && session.projectPath.trim() === requestedProjectPath,
-        );
-        return running?.id ?? "";
-      }
+      if (input.signal?.aborted) return "";
 
-      const targetSessionId = input.continueSessionId === undefined ? get().activeSessionId : input.continueSessionId;
       const activeSession = targetSessionId
         ? get().sessions.find(
             (item) => item.id === targetSessionId && matchesProject(item) && item.projectPath.trim() === requestedProjectPath,
           )
         : null;
+      if (activeSession?.status === "running") return activeSession.id;
+      if (targetSessionId && !activeSession) return "";
       const activeProjectPath = activeSession?.projectPath.trim() ?? "";
       const projectPath = activeSession && requestedProjectPath === "" ? activeProjectPath : requestedProjectPath;
       const mode = "chat";
       const shouldContinue = Boolean(
         activeSession &&
-          activeSession.status !== "running" &&
           activeProjectPath === projectPath,
       );
       const id = shouldContinue && activeSession ? activeSession.id : crypto.randomUUID();
       const turnId = crypto.randomUUID();
       // Capture project scope once; later navigation must not change this turn.
       const scopeProjectId = input.projectId === null ? undefined : input.projectId ?? activeSession?.projectId ?? await resolveHydratedAgentProjectId(projectPath);
+      if (input.signal?.aborted) return "";
       // A nonempty workspace that does not resolve to exactly one project must
       // not fall back to global personal memory for extraction.
       if (scopeProjectId && isLockedProjectId(scopeProjectId) &&
@@ -555,7 +554,7 @@ export const useAgentStore = create<AgentStore>()(
               endedAt: undefined,
             })
           : [session, ...state.sessions],
-        ...(state.projectPath.trim() === projectPath ? { activeSessionId: id } : {}),
+        ...(state.projectPath.trim() === projectPath && state.activeSessionId === targetSessionId ? { activeSessionId: id } : {}),
       }));
 
       // The request now carries its own record, so the composer's one-request
@@ -577,6 +576,8 @@ export const useAgentStore = create<AgentStore>()(
       try {
         const abortController = new AbortController();
         sessionAbortControllers.set(id, abortController);
+        unlock();
+        input.onSessionStarted?.(id);
         const publishEvent = (nextEvent: AgentEvent) => {
           set((state) => {
             const current = state.sessions.find((item) => item.id === id);
@@ -895,7 +896,18 @@ export const useAgentStore = create<AgentStore>()(
     }),
     {
       name: "veyra-agent-store",
-      storage: createJSONStorage(() => localStorage),
+      storage: preferencesStorage && {
+        getItem: preferencesStorage.getItem,
+        setItem: (name, value) => {
+          if (shallow(lastWrittenPreferences, value.state)) return;
+          preferencesStorage.setItem(name, value);
+          lastWrittenPreferences = value.state;
+        },
+        removeItem: (name) => {
+          preferencesStorage.removeItem(name);
+          lastWrittenPreferences = undefined;
+        },
+      },
       // Session transcripts live in the encrypted conversation snapshot
       // (see pi-conversation-storage.ts). Persisting them here as well would
       // rewrite every transcript on each streamed event and create a second

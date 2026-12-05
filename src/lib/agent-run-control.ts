@@ -5,6 +5,7 @@
 export type AgentRunScope = {
   projectId?: string | null;
   projectPath: string;
+  sessionId?: string | null;
 };
 
 export type AgentRunSnapshot = {
@@ -45,30 +46,37 @@ export function subscribeToAgentRuns(listener: () => void): () => void {
   };
 }
 
-/** True when a dispatch for the same project/workspace is already in flight. */
+export function sameAgentRunScope(left: AgentRunScope, right: AgentRunScope): boolean {
+  return scopeKey(left) === scopeKey(right) && (left.sessionId ?? null) === (right.sessionId ?? null);
+}
+
+/** True when the same chat or new-chat draft already has a dispatch in flight. */
 export function isAgentRunActive(scope: AgentRunScope): boolean {
-  const key = scopeKey(scope);
   for (const run of runs.values()) {
-    if (scopeKey(run.scope) === key) return true;
+    if (sameAgentRunScope(run.scope, scope)) return true;
   }
   return false;
 }
 
 /**
- * Runs one dispatch. Different workspaces can overlap; a second dispatch for
+ * Runs one dispatch. Different chats can overlap; a second dispatch for
  * the same scope is ignored so a duplicate send cannot start a second session.
  */
 export async function runAgentSend(
   scope: AgentRunScope,
-  task: (signal: AbortSignal) => Promise<void>,
+  task: (signal: AbortSignal, bindSession: (sessionId: string) => void) => Promise<void>,
 ): Promise<void> {
   if (isAgentRunActive(scope)) return;
   const id = ++nextId;
   const controller = new AbortController();
-  runs.set(id, { id, scope: { ...scope }, controller });
+  const run = { id, scope: { ...scope }, controller };
+  runs.set(id, run);
   publish();
   try {
-    await task(controller.signal);
+    await task(controller.signal, (sessionId) => {
+      run.scope.sessionId = sessionId;
+      publish();
+    });
   } catch {
     // Dispatches are fire-and-forget; failures (including cancellation) show up
     // in the session state instead of becoming unhandled promise rejections.

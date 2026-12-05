@@ -21,15 +21,15 @@ import {
 import { rankSearchPassages } from "../passage-ranker";
 import { canonicalUrlKey, isLikelyDuplicateResult } from "../url-utils";
 
-/**
- * Bound the extra wait for rate-limited supplementary providers.
- */
-const DIRECT_PROVIDER_TIMEOUT_MS = 5_000;
+const PRIMARY_SEARCH_TIMEOUT_MS = 12_000;
+const SUPPLEMENTARY_RESULT_WAIT_MS = 5_000;
+const DIRECT_PROVIDER_TIMEOUT_MS = 3_000;
+const PAGE_FETCH_MAX_SECS = 3;
 const FAST_CONTEXT_TOKEN_LIMIT = 1_500;
 const RECENCY_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
 const MAX_DEGRADATION_NOTES = 3;
 
-type ProviderOutcome = { results: SearchResult[]; failed: boolean };
+type ProviderOutcome = { results: SearchResult[]; failed: boolean; error?: string };
 
 /** In-flight runs are reused only for identical inputs (including signal identity). */
 const inFlightSearches = new Map<string, Promise<SearchContextBundle>>();
@@ -44,37 +44,26 @@ function assertActive(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError();
 }
 
-function withSoftOutcome(
-  promise: Promise<SearchResult[]>,
+async function withSearchBudget<T>(
+  promise: Promise<T>,
   timeoutMs: number,
   label: string,
   signal?: AbortSignal,
-): Promise<ProviderOutcome> {
-  return new Promise<ProviderOutcome>((resolve) => {
-    let onAbort: () => void = () => {};
-    const finish = (outcome: ProviderOutcome) => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      resolve(outcome);
-    };
-    if (signal?.aborted) {
-      resolve({ results: [], failed: false });
-      return;
-    }
-    onAbort = () => finish({ results: [], failed: false });
-    const timer = setTimeout(() => {
-      console.warn(`[web-search] ${label} did not finish within ${timeoutMs}ms; skipping it`);
-      finish({ results: [], failed: true });
-    }, timeoutMs);
+): Promise<T> {
+  let onAbort: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const interrupt = new Promise<never>((_, reject) => {
+    assertActive(signal);
+    onAbort = () => reject(abortError());
     signal?.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => finish({ results: value, failed: false }),
-      (error) => {
-        console.warn(`[web-search] ${label} failed; skipping it:`, error);
-        finish({ results: [], failed: true });
-      },
-    );
+    timer = setTimeout(() => reject(new Error(`${label} timed out.`)), Math.max(0, timeoutMs));
   });
+  try {
+    return await Promise.race([promise, interrupt]);
+  } finally {
+    clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
+  }
 }
 
 export type RunSearchOptions = {
@@ -149,7 +138,7 @@ export async function runSearch(
     const perPageTimeoutSecs = Math.max(
       2,
       Math.min(
-        4,
+        PAGE_FETCH_MAX_SECS,
         projectSettings?.webSearchPerPageTimeoutSecs ??
           settings.webSearchPerPageTimeoutSecs,
       ),
@@ -179,6 +168,7 @@ export async function runSearch(
       maxResults,
     });
     const directLimit = Math.min(3, maxResults);
+    const generalSearch = !request.intent || request.intent === "general";
     const direct = isFast
       ? { arxiv: false, wikipedia: false }
       : resolveDirectSearchProviders({
@@ -187,26 +177,28 @@ export async function runSearch(
           bundleWikipediaSearch: settings.bundleWikipediaSearch,
           directArxivSearch: request.intent === "academic",
           directWikipediaSearch:
-            (!request.intent || request.intent === "general") &&
+            generalSearch &&
             /\b(what (?:is|are|was|were)|who (?:is|was|were)|explain|overview|background|history of|definition of)\b/i.test(query),
         });
 
-    // The engine and direct providers start together for latency, but none of
-    // them is launched once the caller has aborted.
+    const startedAt = performance.now();
     assertActive(signal);
-    const engineOutcomePromise: Promise<ProviderOutcome> = provider
-      .search({
-        query,
-        limit: request.limit ?? maxResults,
-        intent: request.intent,
-      })
-      .then(
-        (results) => ({ results, failed: false }),
-        (error) => {
-          console.warn("[web-search] engine search failed; continuing with direct sources:", error);
-          return { results: [] as SearchResult[], failed: true };
-        },
-      );
+    const engineOutcomePromise: Promise<ProviderOutcome> = withSearchBudget(
+      provider.search({ query, limit: request.limit ?? maxResults, intent: request.intent }),
+      PRIMARY_SEARCH_TIMEOUT_MS,
+      "The local search engine",
+      signal,
+    ).then(
+      (results) => ({ results, failed: false }),
+      (error) => {
+        if (!signal?.aborted) console.warn("[web-search] engine search failed:", error);
+        return {
+          results: [],
+          failed: true,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      },
+    );
 
     assertActive(signal);
     const arxivProvider = direct.arxiv
@@ -217,7 +209,9 @@ export async function runSearch(
           maxResults: directLimit,
         })
       : null;
-    const wikipediaProvider = direct.wikipedia
+    const wikipediaFallback = !isFast && generalSearch &&
+      settings.advancedSearchBundleEnabled && settings.bundleWikipediaSearch;
+    const wikipediaProvider = direct.wikipedia || wikipediaFallback
       ? new WikipediaProvider({
           id: "wikipedia-direct",
           name: "Wikipedia",
@@ -226,46 +220,66 @@ export async function runSearch(
         })
       : null;
 
-    const runDirect = (
+    const runDirect = async (
       instance: { search(input: SearchInput): Promise<SearchResult[]>; lastError?: unknown } | null,
       label: string,
     ): Promise<ProviderOutcome> => {
-      if (!instance || signal?.aborted) return Promise.resolve({ results: [], failed: false });
-      return withSoftOutcome(
-        instance.search({ query, limit: directLimit }),
-        DIRECT_PROVIDER_TIMEOUT_MS,
-        label,
-        signal,
-      ).then((outcome) => {
-        if (outcome.failed || instance.lastError) {
+      if (!instance || signal?.aborted) return { results: [], failed: false };
+      try {
+        const results = await withSearchBudget(
+          instance.search({ query, limit: directLimit }),
+          DIRECT_PROVIDER_TIMEOUT_MS,
+          label,
+          signal,
+        );
+        if (instance.lastError) throw instance.lastError;
+        return { results, failed: false };
+      } catch {
+        if (!signal?.aborted) {
           addNote(`${label} source was unavailable; skipped.`);
-          return { results: [], failed: true };
         }
-        return outcome;
-      });
+        return { results: [], failed: true };
+      }
     };
 
-    const arxivOutcomePromise = runDirect(arxivProvider, "ArXiv");
-    const wikipediaOutcomePromise = runDirect(wikipediaProvider, "Wikipedia");
+    const directOutcomes = Promise.all([
+      runDirect(arxivProvider, "ArXiv"),
+      runDirect(direct.wikipedia ? wikipediaProvider : null, "Wikipedia"),
+    ]);
+    const engineOutcome = await Promise.race([
+      engineOutcomePromise,
+      directOutcomes.then((outcomes): Promise<ProviderOutcome> => {
+        if (!outcomes.some(({ results }) => results.length > 0)) return engineOutcomePromise;
+        return withSearchBudget(
+          engineOutcomePromise,
+          SUPPLEMENTARY_RESULT_WAIT_MS - (performance.now() - startedAt),
+          "The local search engine",
+          signal,
+        ).catch(() => ({ results: [], failed: true, error: "The local search engine timed out." }));
+      }),
+    ]);
+    assertActive(signal);
+    const [arxivOutcome, initialWikipediaOutcome] = await directOutcomes;
+    const wikipediaOutcome = !direct.wikipedia && engineOutcome.results.length === 0
+      ? await runDirect(wikipediaProvider, "Wikipedia")
+      : initialWikipediaOutcome;
+    assertActive(signal);
 
     const fetchOptions = {
       ...(isLockedProjectId(projectId) ? { bypassCache: true } : {}),
       advancedSearchBundleEnabled: settings.advancedSearchBundleEnabled,
-      batchGraceSecs: 1,
+      batchGraceSecs: 0,
       maxAttempts: 1,
     };
 
     const runFetch = async (urls: string[]): Promise<FetchedPageSummary[]> => {
       if (signal?.aborted || !fetchEnabled || urls.length === 0) return [];
       try {
-        const pages = await invokeFetchAndExtractPages(
-          urls,
-          // Fetch pages in a single wave where possible; the Rust side bounds the
-          // whole batch with one shared deadline, so more parallelism is safe.
-          Math.min(urls.length, 6),
-          perPageTimeoutSecs,
-          maxCharsPerSource,
-          fetchOptions,
+        const pages = await withSearchBudget(
+          invokeFetchAndExtractPages(urls, urls.length, perPageTimeoutSecs, maxCharsPerSource, fetchOptions),
+          perPageTimeoutSecs * 1_000 + 100,
+          "Page extraction",
+          signal,
         );
         const failedCount = pages.filter((page) => page.status !== "ok").length;
         if (failedCount > 0) {
@@ -284,29 +298,15 @@ export async function runSearch(
       } catch (error) {
         fetchFailed = true;
         addNote("Page extraction failed; showing snippets only.");
-        console.warn("[web-search] fetch+extract failed, continuing with snippets:", error);
+        if (!signal?.aborted) console.warn("[web-search] fetch+extract failed, continuing with snippets:", error);
         return [];
       }
     };
 
-    const engineOutcome = await engineOutcomePromise;
-    assertActive(signal);
     if (engineOutcome.failed) {
       addNote("Primary search engine was unavailable; using supplementary sources.");
     }
     const engineResults = engineOutcome.results;
-
-    // Speculative fetch keeps the common case fast: start on the engine's top
-    // URLs now, then reconcile with the merged ranking below.
-    const earlyUrls = selectFetchUrls(dedupeResults(engineResults), fetchCount);
-    const earlyFetchPromise = runFetch(earlyUrls);
-
-    const [arxivOutcome, wikipediaOutcome, earlyFetchedPages] = await Promise.all([
-      arxivOutcomePromise,
-      wikipediaOutcomePromise,
-      earlyFetchPromise,
-    ]);
-    assertActive(signal);
 
     const providerResultCounts: Record<string, number> = {
       donsetch: engineResults.length,
@@ -334,38 +334,18 @@ export async function runSearch(
     if (results.length === 0) {
       throw new Error(
         engineOutcome.failed
-          ? "The search engine is unavailable and no supplementary source returned results."
-          : "The local search engine returned no results. Try a different query, or restart it in Settings → Tools & access → Troubleshoot search.",
+          ? engineOutcome.error ?? "The local search engine is unavailable."
+          : "The search returned no matching results. Try a different query.",
       );
     }
 
     const fetchedByUrl = new Map<string, FetchedPageSummary>();
-    const rememberPages = (pages: FetchedPageSummary[]) => {
-      for (const page of pages) {
-        fetchedByUrl.set(page.url, page);
-        fetchedByUrl.set(canonicalUrlKey(page.url), page);
-      }
-    };
-    rememberPages(earlyFetchedPages);
-
-    // Fetch selection happens after merging/ranking: a direct-provider result
-    // that outranks an engine result can claim a slot instead of being ignored.
-    const finalUrls = selectFetchUrls(results, fetchCount);
-    const alreadyAttempted = new Set(earlyUrls.map((url) => canonicalUrlKey(url)));
-    const alreadyCovered = finalUrls.filter(
-      (url) => fetchedByUrl.has(canonicalUrlKey(url)),
-    ).length;
-    const missingUrls = finalUrls
-      .filter((url) => {
-        const key = canonicalUrlKey(url);
-        return !fetchedByUrl.has(key) && !alreadyAttempted.has(key);
-      })
-      .slice(0, Math.max(0, fetchCount - alreadyCovered));
+    const fetchedPages = await runFetch(selectFetchUrls(results, fetchCount));
     assertActive(signal);
-    const extraFetchedPages = missingUrls.length > 0 ? await runFetch(missingUrls) : [];
-    assertActive(signal);
-    rememberPages(extraFetchedPages);
-    const fetchedPages = [...earlyFetchedPages, ...extraFetchedPages];
+    for (const page of fetchedPages) {
+      fetchedByUrl.set(page.url, page);
+      fetchedByUrl.set(canonicalUrlKey(page.url), page);
+    }
 
     const sources: SearchSource[] = results.map((r) => {
       const page = fetchedByUrl.get(r.url) ?? fetchedByUrl.get(canonicalUrlKey(r.url));

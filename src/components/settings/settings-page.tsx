@@ -18,16 +18,87 @@ import { ChatSettings } from "./chat-settings";
 import { ModelsSettings } from "./models-settings";
 import { ToolsAndAccessSettings } from "./tools-settings";
 import { SkillsLibrarySettings } from "./skills-library-settings";
+import {
+  SettingsSectionTabs,
+  type SettingsSectionItem,
+} from "./settings-ui";
 
 type SettingsTab = "app" | "models" | "chat" | "tools" | "privacy";
+type PageId = SettingsTab | "skills";
 
-const TABS: { id: SettingsTab; label: string; blurb: string; icon: LucideIcon }[] = [
-  { id: "app", label: "App", blurb: "Interface scale and updates", icon: Settings },
-  { id: "models", label: "Models", blurb: "Connections and advanced model settings", icon: Cpu },
-  { id: "chat", label: "Chat defaults", blurb: "Instructions and new-chat behavior", icon: MessageCircle },
-  { id: "tools", label: "Tools & access", blurb: "Built-in tools, web search, and connected tools", icon: Wrench },
-  { id: "privacy", label: "Privacy & data", blurb: "Connectivity, memory, and saved facts", icon: Shield },
-];
+type PageMeta = {
+  label: string;
+  blurb: string;
+  icon: LucideIcon;
+  sections: SettingsSectionItem[];
+};
+
+/** Page name in the top bar, with the sections available inside that page. */
+export const PAGES: Record<PageId, PageMeta> = {
+  app: {
+    label: "App",
+    blurb: "Interface scale and application updates",
+    icon: Settings,
+    sections: [
+      { id: "appearance", label: "Appearance" },
+      { id: "updates", label: "Updates" },
+    ],
+  },
+  models: {
+    label: "Models",
+    blurb: "Connections and advanced model settings",
+    icon: Cpu,
+    sections: [
+      { id: "local", label: "Local connection" },
+      { id: "cloud", label: "Cloud providers" },
+      { id: "advanced", label: "Advanced" },
+    ],
+  },
+  chat: {
+    label: "Chat defaults",
+    blurb: "Instructions and new-chat behavior",
+    icon: MessageCircle,
+    sections: [
+      { id: "instructions", label: "Instructions" },
+      { id: "new-chats", label: "New chats" },
+      { id: "advanced", label: "Advanced" },
+    ],
+  },
+  tools: {
+    label: "Tools & access",
+    blurb: "Built-in tools, web search, and connected tools",
+    icon: Wrench,
+    sections: [
+      { id: "tools", label: "Tools" },
+      { id: "mode", label: "Default mode" },
+      { id: "web-search", label: "Web search" },
+      { id: "connected", label: "Connected tools" },
+      { id: "decisions", label: "Recent decisions" },
+    ],
+  },
+  privacy: {
+    label: "Privacy & data",
+    blurb: "Connectivity, memory, and saved facts",
+    icon: Shield,
+    sections: [
+      { id: "connectivity", label: "Connectivity" },
+      { id: "modes", label: "Modes" },
+      { id: "memory", label: "Memory" },
+      { id: "data", label: "Where data lives" },
+    ],
+  },
+  skills: {
+    label: "Manage skills",
+    blurb: "Reusable instructions you can apply to a message or pin to a chat",
+    icon: Settings,
+    sections: [
+      { id: "library", label: "Library" },
+      { id: "access", label: "Access" },
+    ],
+  },
+};
+
+const TABS: SettingsTab[] = ["app", "models", "chat", "tools", "privacy"];
 
 export function SettingsPage({
   section = "main",
@@ -39,7 +110,14 @@ export function SettingsPage({
   const [activeTab, setActiveTab] = useState<SettingsTab>(
     section === "tools" ? "tools" : section === "chat" ? "chat" : "app",
   );
+  // Keep the last section chosen on each page so switching pages and back does
+  // not drop the user at the top of a long page.
+  const [activeSections, setActiveSections] = useState<Record<string, string>>({});
   const openSettings = useSettingsStore((s) => s.openSettings);
+
+  const pageId: PageId = section === "skills" ? "skills" : activeTab;
+  const page = PAGES[pageId];
+  const activeSection = activeSections[pageId] ?? page.sections[0].id;
 
   return (
     <main className="flex h-full min-w-0 flex-1 flex-col bg-[var(--color-bg)]">
@@ -76,16 +154,17 @@ export function SettingsPage({
             </button>
           ) : (
             <div className="space-y-1">
-              {TABS.map((tab) => {
-                const selected = activeTab === tab.id;
+              {TABS.map((tabId) => {
+                const tab = PAGES[tabId];
+                const selected = activeTab === tabId;
                 return (
                   <button
-                    key={tab.id}
+                    key={tabId}
                     type="button"
                     aria-current={selected ? "page" : undefined}
                     aria-label={tab.label}
                     title={tab.blurb}
-                    onClick={() => setActiveTab(tab.id)}
+                    onClick={() => setActiveTab(tabId)}
                     className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13.5px] transition-colors max-[900px]:justify-center max-[900px]:px-2 ${
                       selected
                         ? "bg-[var(--color-accent-soft)] font-medium text-white"
@@ -109,16 +188,33 @@ export function SettingsPage({
         </nav>
 
         <div className="settings-content min-w-0 flex-1 overflow-y-auto">
-          <div className="w-full px-8 pb-16 pt-7 max-[900px]:px-5">
-            {section === "skills" ? (
-              <SkillsLibrarySettings />
+          <div className="settings-topbar sticky top-0 z-10 border-b border-[var(--color-border)] bg-[var(--color-bg)]/95 px-8 pt-7 backdrop-blur max-[900px]:px-5">
+            <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
+              <div className="min-w-0">
+                <h1 className="text-[21px] font-semibold tracking-tight text-white">{page.label}</h1>
+                <p className="mt-1 max-w-[70ch] text-[13px] leading-relaxed text-[var(--color-text-dim)]">
+                  {page.blurb}
+                </p>
+              </div>
+            </div>
+            <SettingsSectionTabs
+              sections={page.sections}
+              activeId={activeSection}
+              idPrefix={pageId}
+              label={`${page.label} sections`}
+              onSelect={(id) => setActiveSections((current) => ({ ...current, [pageId]: id }))}
+            />
+          </div>
+          <div className="w-full px-8 pb-16 pt-6 max-[900px]:px-5">
+            {pageId === "skills" ? (
+              <SkillsLibrarySettings activeSection={activeSection} />
             ) : (
               <>
-                {activeTab === "app" && <AppSettings />}
-                {activeTab === "models" && <ModelsSettings />}
-                {activeTab === "chat" && <ChatSettings />}
-                {activeTab === "tools" && <ToolsAndAccessSettings />}
-                {activeTab === "privacy" && <PrivacyDataSettings />}
+                {activeTab === "app" && <AppSettings activeSection={activeSection} />}
+                {activeTab === "models" && <ModelsSettings activeSection={activeSection} />}
+                {activeTab === "chat" && <ChatSettings activeSection={activeSection} />}
+                {activeTab === "tools" && <ToolsAndAccessSettings activeSection={activeSection} />}
+                {activeTab === "privacy" && <PrivacyDataSettings activeSection={activeSection} />}
               </>
             )}
           </div>

@@ -39,6 +39,17 @@ describe("agent project navigation", () => {
     await expect(useAgentStore.getState().steerSession("a", "Retry")).rejects.toThrow("Pipe closed");
     expect(useAgentStore.getState().sessions[0].events).toHaveLength(count);
   });
+  it("writes preferences only when persisted values change", () => {
+    const write = vi.spyOn(localStorage, "setItem");
+    try {
+      useAgentStore.setState({ sessions: [session("a", "/project-a", "running")] });
+      expect(write).not.toHaveBeenCalled();
+      useAgentStore.setState({ projectPath: "/different-project" });
+      expect(write).toHaveBeenCalledExactlyOnceWith("veyra-agent-store", expect.stringContaining("/different-project"));
+    } finally {
+      write.mockRestore();
+    }
+  });
   it("switches projects without stopping running work and remembers empty projects", () => {
     useAgentStore.getState().setProjectPath("/project-b");
     expect(useAgentStore.getState().activeSessionId).toBe("b");
@@ -90,6 +101,27 @@ describe("agent project navigation", () => {
     expect(useAgentStore.getState().projectPath).toBe("/empty-project");
     expect(useAgentStore.getState().activeSessionId).toBeNull();
   });
+  it("starts a second chat while the first streams and keeps navigation in place", async () => {
+    useAgentStore.setState({ sessions: [session("a", ""), session("b", "")], activeSessionId: "a", projectPath: "" });
+    let finishFirst!: () => void;
+    mocks.run.mockImplementationOnce(() => new Promise((resolve) => {
+      finishFirst = () => resolve({ stdout: "", stderr: "", exitCode: 0 });
+    }));
+    const first = useAgentStore.getState().startSession({ continueSessionId: "a", projectPath: "", model: "test", prompt: "First prompt" });
+    useAgentStore.getState().setActiveSessionId("b");
+    try {
+      await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledTimes(1));
+      expect(useAgentStore.getState().activeSessionId).toBe("b");
+      const second = useAgentStore.getState().startSession({ continueSessionId: "b", projectPath: "", model: "test", prompt: "Second prompt" });
+      await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledTimes(2));
+      expect(await second).toBe("b");
+      expect(useAgentStore.getState().sessions.find((item) => item.id === "a")?.status).toBe("running");
+    } finally {
+      finishFirst?.();
+      await first;
+    }
+  });
+
   it("keeps command output readable in expandable tool activity", async () => {
     mocks.run.mockImplementation(async (_input, onEvent) => {
       onEvent({ stream: "stdout", sequence: 1, line: JSON.stringify({ type: "tool_execution_end", toolName: "bash", toolCallId: "tool-1", result: { content: [{ type: "text", text: "Test output\n" + "line\n".repeat(5_000) }] } }) });

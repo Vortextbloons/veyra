@@ -1,4 +1,11 @@
 import type { AgentChatTurnModel } from "@/modules/agents/agent-chat-turns";
+import type { McpServerRecord } from "@/modules/extensions/extension-types";
+import { resolveMcpTool } from "@/modules/extensions/mcp-tool-adapter";
+
+function readableToolName(name: string): string {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_.:/-]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : "Tool call";
+}
 
 function firstArg(
   args: Record<string, unknown> | undefined,
@@ -17,8 +24,18 @@ export function describeToolCall(
   title: string | undefined,
   args?: Record<string, unknown>,
   detail?: string,
+  servers: McpServerRecord[] = [],
 ): string {
-  const name = title?.trim() || "tool";
+  const name = title?.trim();
+  if (!name) return "Tool call";
+  if (name.startsWith("mcp_")) {
+    const resolved = resolveMcpTool(servers, name);
+    const operation = resolved?.toolName ?? name
+      .replace(/^mcp_(?:mcp_)?[a-f0-9]{8}(?:_[a-f0-9]{4}){3}_[a-f0-9]{12}_/i, "")
+      .replace(/^mcp_+/, "");
+    const label = readableToolName(operation);
+    return `${label} · ${resolved?.server.name ?? "MCP"}`;
+  }
   const lines = (detail ?? "")
     .split("\n")
     .map((line) => line.trim())
@@ -59,7 +76,7 @@ export function describeToolCall(
       return command ? `Ran ${command}` : "Ran a command";
     }
     default:
-      return `Used ${name.replace(/[_-]/g, " ")}`;
+      return readableToolName(name);
   }
 }
 

@@ -114,7 +114,7 @@ export function PermissionRequestCards({ sessionId }: { sessionId: string | null
   const visible = pending.filter((request) => request.sessionId === sessionId);
   if (visible.length === 0) return null;
   return (
-    <div className="mx-auto mb-3 flex w-full max-w-[1052px] flex-col gap-2" role="status" aria-live="polite">
+    <div className="mx-auto mb-3 flex w-full max-w-[1400px] flex-col gap-2 px-8" role="status" aria-live="polite">
       {visible.map((request) => (
         <RequestCard key={request.id} request={request} />
       ))}

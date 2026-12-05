@@ -7,11 +7,12 @@ import {
   SettingsHeader,
   SettingsPanel,
   SettingsRows,
+  SettingsSectionPane,
   settingsButtonClass,
   settingsTextareaClass,
 } from "./settings-ui";
 
-export function ChatSettings() {
+export function ChatSettings({ activeSection = "instructions" }: { activeSection?: string }) {
   const defaultSystemPrompt = useSettingsStore((s) => s.defaultSystemPrompt);
   const setDefaultSystemPrompt = useSettingsStore((s) => s.setDefaultSystemPrompt);
   const systemPromptReplacesDefault = useSettingsStore((s) => s.systemPromptReplacesDefault);
@@ -23,11 +24,9 @@ export function ChatSettings() {
 
   return (
     <div className="space-y-8">
-      <SettingsHeader
-        title="Chat defaults"
-        description="The instructions and behavior a new conversation starts with. Each chat can change these for itself."
-      />
+      <SettingsHeader description="The instructions and behavior a new conversation starts with. Each chat can change these for itself." />
 
+      <SettingsSectionPane id="instructions" idPrefix="chat" active={activeSection === "instructions"}>
       <SettingsPanel
         title="Default instructions"
         description="Your own instructions for every new conversation. Per-model prompts in Models override this text."
@@ -65,7 +64,9 @@ export function ChatSettings() {
           </div>
         )}
       </SettingsPanel>
+      </SettingsSectionPane>
 
+      <SettingsSectionPane id="new-chats" idPrefix="chat" active={activeSection === "new-chats"}>
       <SettingsPanel
         title="New chats"
         description="Web search, files and previews, and choices are tool defaults now."
@@ -82,7 +83,9 @@ export function ChatSettings() {
           </div>
         </SettingsCard>
       </SettingsPanel>
+      </SettingsSectionPane>
 
+      <SettingsSectionPane id="advanced" idPrefix="chat" active={activeSection === "advanced"}>
       <SettingsPanel
         title="Advanced options"
         description="Only change this if you want to replace Veyra's own instructions completely."
@@ -102,6 +105,7 @@ export function ChatSettings() {
           </SettingsRows>
         </SettingsCard>
       </SettingsPanel>
+      </SettingsSectionPane>
     </div>
   );
 }

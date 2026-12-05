@@ -11,7 +11,7 @@ import { useProjectStore } from "@/modules/projects/project-store";
 import { useAgentStore } from "../agent-store";
 
 type AgentsPanelProps = {
-  sessions: AgentSession[]; activeSessionId: string | null; runtimeAvailable: boolean | null;
+  sessions?: AgentSession[]; activeSessionId: string | null; runtimeAvailable: boolean | null;
   projectPath: string; onProjectPathChange: (path: string) => void;
   onCheckRuntime: () => void; onStopSession: (id: string) => void;
   /** Repeats a request with the Skill instructions recorded on it. */
@@ -20,9 +20,9 @@ type AgentsPanelProps = {
 };
 
 export function AgentsPanel({ sessions, activeSessionId, runtimeAvailable, projectPath, onProjectPathChange, onCheckRuntime, onStopSession, onRetryRequest, composer, connection, onSuggestion }: AgentsPanelProps) {
-  const active = sessions.find((session) => session.id === activeSessionId) ?? null;
+  const active = useAgentStore((state) => (sessions ?? state.sessions).find((session) => session.id === activeSessionId) ?? null);
   const empty = !active || active.events.length === 0;
-  const running = sessions.some((session) => session.status === "running" && session.projectPath === projectPath);
+  const running = useAgentStore((state) => (sessions ?? state.sessions).some((session) => session.status === "running" && session.projectPath === projectPath));
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const projects = useProjectStore((state) => state.projects);
   const activeProjectId = useProjectStore((state) => state.activeProjectId);
@@ -47,7 +47,7 @@ export function AgentsPanel({ sessions, activeSessionId, runtimeAvailable, proje
       <PermissionRequestCards sessionId={activeSessionId} />
       {composer}
       {empty && <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5">
-        <div className="mx-auto flex w-full max-w-[1052px] flex-col gap-1">
+        <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-1">
           {[
             { icon: FileText, text: "Summarize the document I'm working on" },
             { icon: Folder, text: "Help me plan my next project milestone" },

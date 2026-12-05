@@ -18,7 +18,8 @@ use super::commands::{simple_hash, TauriSearchResponse, TauriSearchResult};
 
 const ENGINE_START_TIMEOUT: Duration = Duration::from_secs(25);
 const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(150);
-const MCP_CALL_TIMEOUT: Duration = Duration::from_secs(45);
+const SEARCH_DEADLINE_MS: u64 = 9_000;
+const MCP_CALL_TIMEOUT: Duration = Duration::from_secs(11);
 const ENGINE_VERSION_FALLBACK: &str = "unknown";
 const SERP_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const SERP_CACHE_MAX_ENTRIES: usize = 128;
@@ -711,6 +712,7 @@ fn build_web_search_request(
     let mut arguments = serde_json::Map::new();
     arguments.insert("query".into(), serde_json::json!(query));
     arguments.insert("max_results".into(), serde_json::json!(limit.clamp(1, 12)));
+    arguments.insert("deadline_ms".into(), serde_json::json!(SEARCH_DEADLINE_MS));
     if let Some(intent) = intent {
         arguments.insert("intent".into(), serde_json::json!(intent));
     }
@@ -729,25 +731,22 @@ async fn call_web_search_persistent(
     loop {
         let peer = get_or_connect_mcp_peer(inner, endpoint).await?;
         let request = build_web_search_request(query, limit, intent);
-        match tokio::time::timeout(MCP_CALL_TIMEOUT, peer.call_tool(request)).await {
-            Ok(Ok(result)) => {
-                return serde_json::to_value(result)
-                    .map_err(|error| format!("Could not read the search engine response: {error}"));
+        match peer.call_tool(request).await {
+            Ok(result) => {
+                return serde_json::to_value(result).map_err(|error| {
+                    format!("Could not read the search engine response: {error}")
+                });
             }
-            Ok(Err(error)) if attempt == 0 => {
+            Err(error) if attempt == 0 => {
                 // The persistent session may have been dropped by the engine;
                 // clear it and reconnect once before surfacing an error.
                 invalidate_mcp_client(inner, &endpoint.url).await;
                 attempt += 1;
                 eprintln!("[search-engine] reconnecting MCP session after error: {error}");
             }
-            Ok(Err(error)) => {
+            Err(error) => {
                 invalidate_mcp_client(inner, &endpoint.url).await;
                 return Err(format!("The local search engine failed: {error}"));
-            }
-            Err(_) => {
-                invalidate_mcp_client(inner, &endpoint.url).await;
-                return Err("The local search engine timed out.".to_string());
             }
         }
     }
@@ -792,6 +791,29 @@ fn extract_search_response(
         .and_then(|meta| meta.get("com.donsetch/search-debug"))
         .filter(|debug| debug.is_object());
     let structured = value.get("structuredContent");
+    // DonSeTch application failures may arrive as successful MCP calls. Older
+    // response modes carry the same failure envelope in a text metadata line.
+    let text_metadata = value
+        .get("content")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("text")?.as_str())
+        .filter_map(|text| text.lines().next()?.strip_prefix("[meta] "))
+        .find_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
+    let failure = [structured, text_metadata.as_ref()]
+        .into_iter()
+        .flatten()
+        .find(|metadata| metadata.get("ok").and_then(|ok| ok.as_bool()) == Some(false));
+    if failure.is_some() || value.get("isError").and_then(|flag| flag.as_bool()) == Some(true) {
+        let code = failure.and_then(|metadata| metadata.get("code")?.as_str());
+        let message = match code {
+            Some("deadline.hit") => "The local search engine timed out.",
+            Some("search.invalid") => "The local search engine rejected the query.",
+            _ => "The local search engine could not complete the search.",
+        };
+        return Err(message.into());
+    }
 
     let degraded = structured
         .and_then(|value| value.get("degraded"))
@@ -870,6 +892,9 @@ fn extract_search_response(
     }
 
     let result_count = results.len();
+    if result_count == 0 && degraded {
+        return Err("Search providers were unavailable and no results could be retrieved.".into());
+    }
     Ok(TauriSearchResponse {
         query: query.to_string(),
         results,
@@ -952,14 +977,18 @@ pub async fn web_search(
         })
         .ok_or_else(|| "The local search engine is not ready.".to_string())?;
 
-    let value = call_web_search_persistent(
-        &state.inner,
-        &endpoint,
-        query,
-        effective_limit,
-        mapped_intent,
+    let value = tokio::time::timeout(
+        MCP_CALL_TIMEOUT,
+        call_web_search_persistent(
+            &state.inner,
+            &endpoint,
+            query,
+            effective_limit,
+            mapped_intent,
+        ),
     )
-    .await?;
+    .await
+    .map_err(|_| "The local search engine timed out.".to_string())??;
 
     let response = extract_search_response(query, &value)?;
     if !response.results.is_empty() {
@@ -1080,5 +1109,38 @@ mod tests {
         assert_eq!(response.results[0].url, "https://example.com/b");
         assert_eq!(response.results[0].title, "https://example.com/b");
         assert!(!response.degraded);
+    }
+
+    #[test]
+    fn recognizes_failures_in_mcp_search_envelopes() {
+        for value in [
+            json!({
+                "isError": false,
+                "content": [{"type": "text", "text":
+                    "[meta] {\"code\":\"deadline.hit\",\"ok\":false}\n\nSearch deadline exceeded"}]
+            }),
+            json!({
+                "isError": false,
+                "structuredContent": {"code": "deadline.hit", "ok": false}
+            }),
+        ] {
+            assert_eq!(
+                extract_search_response("q", &value).err().as_deref(),
+                Some("The local search engine timed out.")
+            );
+        }
+        assert!(extract_search_response("q", &json!({"isError": true})).is_err());
+    }
+
+    #[test]
+    fn distinguishes_clean_empty_results_from_unavailable_providers() {
+        let empty = json!({"structuredContent": {"ok": true, "results": []}});
+        assert_eq!(
+            extract_search_response("q", &empty).unwrap().result_count,
+            0
+        );
+
+        let unavailable = json!({"structuredContent": {"degraded": true, "results": []}});
+        assert!(extract_search_response("q", &unavailable).is_err());
     }
 }

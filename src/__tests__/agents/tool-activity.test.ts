@@ -2,8 +2,39 @@ import { describe, expect, it } from "vitest";
 import { buildAgentChatTurns, type AgentChatTurnModel } from "@/modules/agents/agent-chat-turns";
 import type { AgentEvent } from "@/modules/agents/agent-types";
 import { describeToolCall, describeToolGroup } from "@/modules/agents/tool-activity";
+import { mcpProviderToolName } from "@/modules/extensions/mcp-tool-adapter";
+import type { McpServerRecord } from "@/modules/extensions/extension-types";
 
 describe("tool activity labels", () => {
+  it("shows the MCP operation and configured server name", () => {
+    const server: McpServerRecord = {
+      id: "mcp.41583d2a-8723-4fa5-aa26-9094e8cf701d",
+      type: "mcp_server",
+      name: "Browser",
+      description: "",
+      version: "1",
+      enabled: true,
+      provenance: "manual",
+      installedAt: "",
+      updatedAt: "",
+      health: "ready",
+      transport: "stdio",
+      timeoutMs: 1000,
+      projectIds: [],
+      capabilityCount: { tools: 1, resources: 0, prompts: 0 },
+      capabilities: { tools: [{ name: "list_tabs" }], resources: [], prompts: [] },
+    };
+    const name = mcpProviderToolName(server.id, "list_tabs");
+    expect(describeToolCall(name, undefined, undefined, [server])).toBe("List tabs · Browser");
+    expect(describeToolCall(name)).toBe("List tabs · MCP");
+    expect(describeToolCall(mcpProviderToolName(server.id, "tabs"))).toBe("Tabs · MCP");
+  });
+
+  it("formats unfamiliar tool identifiers as readable labels", () => {
+    expect(describeToolCall("fetchPage_content")).toBe("Fetch Page content");
+    expect(describeToolCall(undefined)).toBe("Tool call");
+  });
+
   it("describes a code search with its pattern and path", () => {
     expect(describeToolCall(
       "grep",

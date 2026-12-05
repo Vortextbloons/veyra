@@ -11,6 +11,7 @@ import {
   SettingsCard,
   SettingsHeader,
   SettingsPanel,
+  SettingsSectionPane,
   settingsButtonClass,
 } from "./settings-ui";
 
@@ -59,8 +60,11 @@ function formatProbeTime(timestamp: number | null): string {
   return new Date(timestamp).toLocaleTimeString();
 }
 
-export function PrivacyDataSettings() {
+export function PrivacyDataSettings({ activeSection = "connectivity" }: { activeSection?: string }) {
   const [managingMemories, setManagingMemories] = useState(false);
+
+  // Choosing a section tab leaves the saved-facts sub-view.
+  useEffect(() => setManagingMemories(false), [activeSection]);
 
   return managingMemories ? (
     <div className="space-y-5">
@@ -76,18 +80,19 @@ export function PrivacyDataSettings() {
     </div>
   ) : (
     <div className="space-y-8">
-      <SettingsHeader
-        title="Privacy & data"
-        description="Chat stays local by default. These controls decide when anything leaves your machine and how saved facts are used."
-      />
-      <ConnectivityPanel />
-      <MemoryBehaviorPanel onManage={() => setManagingMemories(true)} />
-      <WhereDataLivesPanel />
+      <SettingsHeader description="Chat stays local by default. These controls decide when anything leaves your machine and how saved facts are used." />
+      <ConnectivityPanel activeSection={activeSection} />
+      <SettingsSectionPane id="memory" idPrefix="privacy" active={activeSection === "memory"}>
+        <MemoryBehaviorPanel onManage={() => setManagingMemories(true)} />
+      </SettingsSectionPane>
+      <SettingsSectionPane id="data" idPrefix="privacy" active={activeSection === "data"}>
+        <WhereDataLivesPanel />
+      </SettingsSectionPane>
     </div>
   );
 }
 
-function ConnectivityPanel() {
+function ConnectivityPanel({ activeSection }: { activeSection: string }) {
   const connectivityPreference = useSettingsStore((s) => s.connectivityPreference);
   const setConnectivityPreference = useSettingsStore((s) => s.setConnectivityPreference);
 
@@ -111,6 +116,7 @@ function ConnectivityPanel() {
 
   return (
     <>
+      <SettingsSectionPane id="connectivity" idPrefix="privacy" active={activeSection === "connectivity"}>
       <SettingsPanel title="Connectivity">
         <SettingsCard>
           <div className="flex flex-wrap items-center gap-4 px-5 py-4">
@@ -185,7 +191,9 @@ function ConnectivityPanel() {
           </div>
         </SettingsCard>
       </SettingsPanel>
+      </SettingsSectionPane>
 
+      <SettingsSectionPane id="modes" idPrefix="privacy" active={activeSection === "modes"}>
       <SettingsPanel
         title="What each mode allows"
         description="Feature availability follows the effective mode above, not the preference alone."
@@ -222,6 +230,7 @@ function ConnectivityPanel() {
           </table>
         </SettingsCard>
       </SettingsPanel>
+      </SettingsSectionPane>
     </>
   );
 }

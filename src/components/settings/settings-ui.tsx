@@ -15,14 +15,14 @@ export function SettingsHeader({
   description,
   actions,
 }: {
-  title: string;
+  title?: string;
   description?: string;
   actions?: ReactNode;
 }) {
   return (
     <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="text-[21px] font-semibold tracking-tight text-white">{title}</h1>
+        {title && <h1 className="text-[21px] font-semibold tracking-tight text-white">{title}</h1>}
         {description && (
           <p className="mt-1 max-w-[70ch] text-[13px] leading-relaxed text-[var(--color-text-dim)]">
             {description}
@@ -31,6 +31,84 @@ export function SettingsHeader({
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </header>
+  );
+}
+
+export type SettingsSectionItem = { id: string; label: string };
+
+/**
+ * In-page section tabs. The page name lives in the sticky top bar; these
+ * buttons swap which section of that page is visible.
+ */
+export function SettingsSectionTabs({
+  sections,
+  activeId,
+  onSelect,
+  idPrefix,
+  label,
+}: {
+  sections: SettingsSectionItem[];
+  activeId: string;
+  onSelect: (id: string) => void;
+  idPrefix: string;
+  label: string;
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label={label}
+      className="flex min-w-0 items-center gap-1 overflow-x-auto pb-3 pt-4 [scrollbar-width:thin]"
+    >
+      {sections.map((section) => {
+        const selected = section.id === activeId;
+        return (
+          <button
+            key={section.id}
+            id={`settings-tab-${idPrefix}-${section.id}`}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            aria-controls={`settings-panel-${idPrefix}-${section.id}`}
+            onClick={() => onSelect(section.id)}
+            className={`shrink-0 rounded-lg border px-3 py-1.5 text-[12.5px] transition-colors ${
+              selected
+                ? "border-[var(--color-accent)]/40 bg-[var(--color-accent-soft)] font-medium text-white"
+                : "border-transparent text-[var(--color-text-dim)] hover:bg-white/[0.04] hover:text-white"
+            }`}
+          >
+            {section.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * A section panel. Inactive panels stay mounted but hidden so in-progress
+ * edits, expanded rows and running checks survive a tab change.
+ */
+export function SettingsSectionPane({
+  id,
+  idPrefix,
+  active,
+  children,
+}: {
+  id: string;
+  idPrefix: string;
+  active: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      role="tabpanel"
+      id={`settings-panel-${idPrefix}-${id}`}
+      aria-labelledby={`settings-tab-${idPrefix}-${id}`}
+      hidden={!active}
+      className="min-w-0 space-y-8"
+    >
+      {children}
+    </section>
   );
 }
 

@@ -16,6 +16,7 @@ import {
   SettingsHeader,
   SettingsPanel,
   SettingsRows,
+  SettingsSectionPane,
   SettingRow,
   settingsButtonClass,
   settingsIconButtonClass,
@@ -29,7 +30,7 @@ import {
  * and export. A Skill is Markdown instructions plus a description that says when
  * to use it, so the editor is a Markdown textarea rather than a form of options.
  */
-export function SkillsLibrarySettings() {
+export function SkillsLibrarySettings({ activeSection = "library" }: { activeSection?: string }) {
   const skills = useSkillsStore((state) => state.skills);
   const skillsEnabled = useSkillsStore((state) => state.skillsEnabled);
   const setFeatureFlag = useSkillsStore((state) => state.setFeatureFlag);
@@ -93,7 +94,6 @@ export function SkillsLibrarySettings() {
   return (
     <div className="space-y-8">
       <SettingsHeader
-        title="Manage skills"
         description="Reusable Markdown instructions you can apply to a message or pin to a chat. A Skill never runs code; it only tells the AI how to approach the work."
         actions={
           <>
@@ -118,6 +118,7 @@ export function SkillsLibrarySettings() {
         </SettingsCallout>
       )}
 
+      <SettingsSectionPane id="library" idPrefix="skills" active={activeSection === "library"}>
       <SettingsPanel
         title="Library"
         description="Enabled Skills appear in the composer picker when you type /. Disabled Skills stay in the library but cannot be used."
@@ -273,7 +274,9 @@ export function SkillsLibrarySettings() {
           )}
         </SettingsCard>
       </SettingsPanel>
+      </SettingsSectionPane>
 
+      <SettingsSectionPane id="access" idPrefix="skills" active={activeSection === "access"}>
       <SettingsPanel
         title="Who can use Skills"
         description="Manual use is always available. This only controls whether the model may pick a Skill up on its own."
@@ -316,6 +319,7 @@ export function SkillsLibrarySettings() {
         <span className="font-medium text-white">Pin</span> on its chip, or the “This chat” menu, to keep it on for
         every message in that chat.
       </SettingsCallout>
+      </SettingsSectionPane>
     </div>
   );
 }

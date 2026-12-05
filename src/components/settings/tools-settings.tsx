@@ -23,6 +23,7 @@ import {
   SettingsHeader,
   SettingsPanel,
   SettingsRows,
+  SettingsSectionPane,
   settingsButtonClass,
   settingsInputClass,
 } from "./settings-ui";
@@ -81,7 +82,7 @@ function ToolGroupRow({
 }
 
 /** Availability and approval for tool groups, plus connected tools and access rules. */
-export function ToolsAndAccessSettings() {
+export function ToolsAndAccessSettings({ activeSection = "tools" }: { activeSection?: string }) {
   const permissionMode = useSettingsStore((state) => state.permissionMode);
   const setPermissionMode = useSettingsStore((state) => state.setPermissionMode);
   const protectedToolIds = useSettingsStore((state) => state.protectedToolIds);
@@ -120,7 +121,6 @@ export function ToolsAndAccessSettings() {
   return (
     <div className="space-y-8">
       <SettingsHeader
-        title="Tools & access"
         description="Turn whole tool groups on or off, choose which ones ask first, and connect external servers."
         actions={
           <span className="rounded-full border border-[var(--color-border)] px-3 py-1 text-[12px] text-[var(--color-text-dim)]">
@@ -129,6 +129,7 @@ export function ToolsAndAccessSettings() {
         }
       />
 
+      <SettingsSectionPane id="tools" idPrefix="tools" active={activeSection === "tools"}>
       <SettingsPanel
         title="Tools"
         description="One switch controls a whole group. “Ask first” puts that group behind the permission gate. Off wins everywhere, including per-chat switches."
@@ -223,7 +224,9 @@ export function ToolsAndAccessSettings() {
           </div>
         )}
       </SettingsPanel>
+      </SettingsSectionPane>
 
+      <SettingsSectionPane id="mode" idPrefix="tools" active={activeSection === "mode"}>
       <SettingsPanel
         title="Default mode"
         description="Applies to new chats. Each chat can switch modes next to its composer."
@@ -261,9 +264,13 @@ export function ToolsAndAccessSettings() {
         )}
         {permissionMode === "auto" && <AutoReviewerSettings />}
       </SettingsPanel>
+      </SettingsSectionPane>
 
-      <WebSearchSettings />
+      <SettingsSectionPane id="web-search" idPrefix="tools" active={activeSection === "web-search"}>
+        <WebSearchSettings />
+      </SettingsSectionPane>
 
+      <SettingsSectionPane id="connected" idPrefix="tools" active={activeSection === "connected"}>
       <SettingsPanel
         title="Connected tools"
         description="MCP servers add tools a chat can call. Inspect a server to manage its approvals and read its diagnostics."
@@ -297,7 +304,9 @@ export function ToolsAndAccessSettings() {
           </SettingsCallout>
         </div>
       </SettingsPanel>
+      </SettingsSectionPane>
 
+      <SettingsSectionPane id="decisions" idPrefix="tools" active={activeSection === "decisions"}>
       <SettingsPanel
         title="Recent decisions"
         description="A local record of what was allowed or denied. Command text and tool arguments are never stored here."
@@ -342,6 +351,7 @@ export function ToolsAndAccessSettings() {
           )}
         </SettingsCard>
       </SettingsPanel>
+      </SettingsSectionPane>
     </div>
   );
 }

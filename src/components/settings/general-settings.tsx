@@ -14,13 +14,14 @@ import {
   SettingsHeader,
   SettingsPanel,
   SettingsRows,
+  SettingsSectionPane,
   SettingValue,
   settingsIconButtonClass,
 } from "./settings-ui";
 
 const SCALE_STEP = 0.1;
 
-export function AppSettings() {
+export function AppSettings({ activeSection = "appearance" }: { activeSection?: string }) {
   const [scale, setScale] = useState(() => getUiScale());
 
   const applyScale = useCallback(async (next: number) => {
@@ -32,11 +33,9 @@ export function AppSettings() {
 
   return (
     <div className="space-y-8">
-      <SettingsHeader
-        title="App"
-        description="Interface scale and application updates. The recent-chats sidebar remembers whether you left it open."
-      />
+      <SettingsHeader description="Interface scale and application updates. The recent-chats sidebar remembers whether you left it open." />
 
+      <SettingsSectionPane id="appearance" idPrefix="app" active={activeSection === "appearance"}>
       <SettingsPanel
         title="Appearance"
         description="Scaling is applied by the desktop shell, so overlays and hit targets stay aligned."
@@ -82,8 +81,11 @@ export function AppSettings() {
           </SettingsRows>
         </SettingsCard>
       </SettingsPanel>
+      </SettingsSectionPane>
 
-      <AboutUpdateSettings />
+      <SettingsSectionPane id="updates" idPrefix="app" active={activeSection === "updates"}>
+        <AboutUpdateSettings />
+      </SettingsSectionPane>
     </div>
   );
 }

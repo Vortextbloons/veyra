@@ -64,6 +64,19 @@ describe("unified Chat dispatch", () => {
     await waitForAgentRunsIdle();
   });
 
+  it("dispatches two chats in the same workspace independently", async () => {
+    let finishFirst!: (id: string) => void;
+    mocks.start.mockImplementationOnce(() => new Promise<string>((resolve) => { finishFirst = resolve; }));
+    const send = sendFromChat();
+    useAgentStore.setState({ activeSessionId: "first" });
+    send("First prompt");
+    useAgentStore.setState({ activeSessionId: "second" });
+    send("Second prompt");
+    finishFirst("first");
+    await waitForAgentRunsIdle();
+    expect(mocks.start).toHaveBeenNthCalledWith(2, expect.objectContaining({ continueSessionId: "second", prompt: "Second prompt" }));
+  });
+
   it("does not start Pi when the dispatch is aborted during model preparation", async () => {
     mocks.prepare.mockImplementation((_model: string, _contextLength: number, signal: AbortSignal) =>
       new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
