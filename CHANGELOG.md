@@ -5,6 +5,28 @@ All notable changes to Veyra are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0] - 2026-12-05
+
+Minor release since [2.8.0](https://github.com/Vortextbloons/veyra/releases/tag/v2.8.0), consolidating the LM Studio client, hardening conversation storage and web search, and streamlining agent performance and settings navigation.
+
+### Added
+
+- **Agent decode speed** — Measure tokens/sec from provider output counts and decode time, excluding tool waits, and show a speedometer in the agent UI.
+- **Atomic snapshot writes** — Share one atomic filesystem commit path and reusable Rust conversation storage between conversations and memory, with primary/backup recovery candidates and size limits.
+- **Concurrent chats in one workspace** — Keep transcript turns stable across simultaneous runs, reduce agent store writes, and memoize transcript selectors and tool activity groups to limit re-renders.
+- **Settings section tabs** — Navigate settings by per-page section tabs and keep inactive panels mounted but hidden.
+
+### Changed
+
+- **Unified LM Studio client** — Replace the scattered v1, OpenAI-compatible, session, SSE, server, model and type modules with a single `lm-studio-client` that handles endpoints, streaming, reasoning options and image support.
+- **Web search hardening** — Pass a search deadline to the engine, surface MCP failure envelopes and unavailable providers as errors, fall back to supplementary sources on stalls, and enforce the offline guard in the page fetch command.
+- **Context meter** — Simplify to a hover tooltip and dialog, and remove unused context helpers, prompts, vault exports and cache getters.
+- **Repository docs** — Remove the committed documentation tree and ignore `docs/` locally; combined documentation is regenerated on demand.
+
+### Fixed
+
+- **Vault backup test** — Write the header twice in test setup so the vault backup file is valid.
+
 ## [2.8.0] - 2026-12-04
 
 Minor release since [2.6.2](https://github.com/Vortextbloons/veyra/releases/tag/v2.6.2), replacing the AI job scheduler with tracked agent runs, making updates fully user-controlled, and hardening web search and offline behavior.
