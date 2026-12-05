@@ -23,7 +23,12 @@ vi.mock("@/lib/conversation-storage", () => ({
   flushConversationSave: mocks.flush,
   getConversationStorageIssue: mocks.issue,
 }));
-vi.mock("@/modules/memory/memory-lifecycle", () => ({ notifyMemoryDeletion: vi.fn() }));
+vi.mock("@/modules/memory/memory-lifecycle", () => ({
+  notifyMemoryDeletion: vi.fn(),
+  subscribeMemoryDeletion: vi.fn(() => vi.fn()),
+  isMemorySourceDeleted: vi.fn(() => false),
+  invalidatePendingMemoryExtraction: vi.fn(),
+}));
 import { useProjectStore } from "@/modules/projects/project-store";
 
 describe("project replacement migration", () => {

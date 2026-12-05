@@ -35,18 +35,18 @@ describe("agent run control", () => {
 
   it("aborts only matching runs and resolves idle waiters", async () => {
     const gate = deferred();
-    let signal: AbortSignal | null = null;
+    const signals: AbortSignal[] = [];
     void runAgentSend({ projectId: "project", projectPath: "/project" }, async (candidate) => {
-      signal = candidate;
+      signals.push(candidate);
       await gate.promise;
     });
-    expect(signal).not.toBeNull();
+    expect(signals).toHaveLength(1);
 
     abortAgentRuns((scope) => scopeKey(scope) === "other-project");
-    expect(signal?.aborted).toBe(false);
+    expect(signals[0]?.aborted).toBe(false);
 
     abortAgentRuns((scope) => scopeKey(scope) === "project");
-    expect(signal?.aborted).toBe(true);
+    expect(signals[0]?.aborted).toBe(true);
 
     const idle = waitForAgentRunsIdle();
     gate.resolve();

@@ -5,6 +5,28 @@ All notable changes to Veyra are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0] - 2026-12-04
+
+Minor release since [2.6.2](https://github.com/Vortextbloons/veyra/releases/tag/v2.6.2), replacing the AI job scheduler with tracked agent runs, making updates fully user-controlled, and hardening web search and offline behavior.
+
+### Added
+
+- **Tracked agent runs** — Chat and agent sends dispatch through a per-workspace run controller. Stopping a run or deleting all chats aborts in-flight work and memory extraction, and fire-and-forget dispatches no longer raise unhandled promise rejections.
+- **Connectivity-aware search** — Web search, page fetches, and engine prewarm are gated on connectivity state; prewarm waits until the machine is online.
+- **Project tool group switch** — One switch disables all project file tools at once.
+
+### Changed
+
+- **Explicit updates** — Veyra no longer downloads updates in the background. It opens a release-notes dialog and stages and verifies the installer only when you choose to install, then restarts into it. See `docs/app-updates.md`.
+- **Web search reliability** — Direct-source retries are bounded, Wikipedia lookups collapse into one ranked request, Unicode slicing is fixed, and Pi cache session IDs and fetch SSRF/cache handling are hardened.
+- **Streaming** — Text and reasoning deltas are batched on a 48 ms timer and flushed on tool calls, stops, and aborts to reduce store updates.
+- **Settings** — Settings screens are consolidated with memory mode, tool activity, and permission UI wiring.
+- **Leaner dependencies** — Drop the Wayback fetcher, rayon, clsx, tailwind-merge and readability, along with unused Rust dependencies.
+
+### Removed
+
+- **AI job scheduler** — The priority scheduler, its UI, documentation and tests are gone; runs are tracked per workspace instead.
+
 ## [2.6.2] - 2026-11-29
 
 ### Changed
