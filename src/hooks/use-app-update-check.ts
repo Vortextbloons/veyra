@@ -29,10 +29,9 @@ export function useAppUpdateCheck() {
         if (cancelled || !useSettingsStore.getState().autoCheckUpdatesEnabled) {
           return;
         }
-        const result = await checkForUpdates({ skipIfOffline: true });
-        if (!cancelled && useSettingsStore.getState().autoCheckUpdatesEnabled && UPDATE_CONFIG.downloadAfterAutomaticCheck && result.status === "update-available" && result.latest.sha256) {
-          await useUpdateStore.getState().downloadUpdate(result.latest).catch(() => undefined);
-        }
+        // Checking never downloads on its own. The user opens the release
+        // notes and chooses when to install.
+        await checkForUpdates({ skipIfOffline: true });
       })();
     }, UPDATE_CONFIG.startupDelayMs);
 

@@ -98,8 +98,11 @@ export const useUpdateStore = create<UpdateStore>((set, get) => ({
     set({ installing: true, installError: null });
     try {
       // Stop streaming before capturing the final conversation snapshot.
-      const { aiScheduler } = await import("@/lib/ai-scheduler");
-      await aiScheduler.shutdown();
+      const { abortAgentRuns, waitForAgentRunsIdle } = await import("@/lib/agent-run-control");
+      const { abortActiveMemoryExtractions } = await import("@/modules/memory/memory-service");
+      abortAgentRuns();
+      abortActiveMemoryExtractions();
+      await waitForAgentRunsIdle();
       const { flushPiConversations } = await import("@/modules/agents/pi-conversation-storage");
       const { useChatStore } = await import("@/stores/chat-store");
       const { saveConversationIndex, flushConversationSave } = await import("@/lib/conversation-storage");

@@ -85,7 +85,7 @@ export function ModelsSettings() {
         description="LM Studio runs models on this machine. Prompts stay here unless you switch to a cloud provider."
       >
         <SettingsCard>
-          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="flex flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-[13.5px] font-medium text-white">{localProvider?.name ?? "LM Studio"}</p>

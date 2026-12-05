@@ -9,7 +9,7 @@ import { useExtensionsStore } from "@/modules/extensions/extensions-store";
 import { McpServerSettings } from "@/modules/extensions/components/mcp-server-settings";
 import {
   MCP_PROTECTED_CAPABILITY_ID,
-  PERMISSION_TOOL_CATALOGUE,
+  PROJECT_FILE_TOOLS,
   permissionModeDescription,
   permissionModeLabel,
 } from "@/modules/permissions/permission-policy";
@@ -29,13 +29,58 @@ import {
 
 const MODE_ORDER: PermissionMode[] = ["ask", "auto", "full"];
 
-const FEATURE_FLAGS = [
-  ["mcp", "MCP execution", "Any tool exposed by an MCP server."],
+const TRANSPORT_FLAGS = [
   ["stdio", "Local MCP servers", "Servers Veyra starts as a child process on this machine."],
   ["streamableHttp", "Remote MCP servers", "Servers reached over HTTP from a remote host."],
 ] as const;
 
-/** Availability and approval for built-in tools, plus connected tools and access rules. */
+function ToolGroupRow({
+  label,
+  description,
+  switchLabel,
+  available,
+  onAvailabilityChange,
+  approvalIds,
+  protectedToolIds,
+  onApprovalChange,
+}: {
+  label: string;
+  description: string;
+  switchLabel: string;
+  available: boolean;
+  onAvailabilityChange: (on: boolean) => void;
+  approvalIds?: readonly string[];
+  protectedToolIds: string[];
+  onApprovalChange: (ids: readonly string[], on: boolean) => void;
+}) {
+  const approved = approvalIds !== undefined && approvalIds.length > 0
+    && approvalIds.every((id) => protectedToolIds.includes(id));
+  return (
+    <SettingRow label={label} description={description} className="py-3.5">
+      <div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2">
+        <div className="flex items-center gap-2 text-[12px] text-[var(--color-text-dim)]">
+          <span>Available</span>
+          <Toggle ariaLabel={switchLabel} on={available} onChange={onAvailabilityChange} />
+        </div>
+        {approvalIds?.length ? (
+          <div className="flex items-center gap-2 text-[12px] text-[var(--color-text-dim)]">
+            <span>Ask first</span>
+            <SettingsCheckbox
+              label={`Ask first: ${label}`}
+              checked={approved}
+              disabled={!available}
+              onChange={(on) => onApprovalChange(approvalIds, on)}
+            />
+          </div>
+        ) : (
+          <span className="text-[11.5px] text-[var(--color-text-dim)]">No approval needed</span>
+        )}
+      </div>
+    </SettingRow>
+  );
+}
+
+/** Availability and approval for tool groups, plus connected tools and access rules. */
 export function ToolsAndAccessSettings() {
   const permissionMode = useSettingsStore((state) => state.permissionMode);
   const setPermissionMode = useSettingsStore((state) => state.setPermissionMode);
@@ -43,8 +88,15 @@ export function ToolsAndAccessSettings() {
   const setProtectedToolIds = useSettingsStore((state) => state.setProtectedToolIds);
   const disabledNativeToolIds = useSettingsStore((state) => state.disabledNativeToolIds);
   const setNativeToolEnabled = useSettingsStore((state) => state.setNativeToolEnabled);
+  const setNativeToolsEnabled = useSettingsStore((state) => state.setNativeToolsEnabled);
   const codeExecutionEnabled = useSettingsStore((state) => state.codeExecutionEnabled);
   const setCodeExecutionEnabled = useSettingsStore((state) => state.setCodeExecutionEnabled);
+  const defaultWebSearchEnabled = useSettingsStore((state) => state.defaultWebSearchEnabled);
+  const setDefaultWebSearchEnabled = useSettingsStore((state) => state.setDefaultWebSearchEnabled);
+  const artifactsEnabled = useSettingsStore((state) => state.artifactsEnabled);
+  const setArtifactsEnabled = useSettingsStore((state) => state.setArtifactsEnabled);
+  const interactiveAnswersEnabled = useSettingsStore((state) => state.interactiveAnswersEnabled);
+  const setInteractiveAnswersEnabled = useSettingsStore((state) => state.setInteractiveAnswersEnabled);
 
   const history = usePermissionStore((state) => state.history);
   const clearHistory = usePermissionStore((state) => state.clearHistory);
@@ -55,11 +107,21 @@ export function ToolsAndAccessSettings() {
   const setFeatureFlag = useExtensionsStore((state) => state.setFeatureFlag);
   const activeGrants = grants.filter((grant) => !grant.revokedAt && grant.decision === "allow").length;
 
+  const filesAvailable = PROJECT_FILE_TOOLS.every((id) => !disabledNativeToolIds.includes(id));
+  const bashAvailable = !disabledNativeToolIds.includes("bash");
+
+  const setApproval = (ids: readonly string[], on: boolean) => {
+    const next = on
+      ? [...new Set([...protectedToolIds, ...ids])]
+      : protectedToolIds.filter((id) => !ids.includes(id));
+    setProtectedToolIds(next);
+  };
+
   return (
     <div className="space-y-8">
       <SettingsHeader
         title="Tools & access"
-        description="Which tools the AI can use, which calls need approval, and which servers are connected."
+        description="Turn whole tool groups on or off, choose which ones ask first, and connect external servers."
         actions={
           <span className="rounded-full border border-[var(--color-border)] px-3 py-1 text-[12px] text-[var(--color-text-dim)]">
             {activeGrants} active {activeGrants === 1 ? "approval" : "approvals"}
@@ -68,68 +130,95 @@ export function ToolsAndAccessSettings() {
       />
 
       <SettingsPanel
-        title="Built-in tools"
-        description="One switch per tool for availability, and one approval choice per tool. Turning a tool off here removes it from every chat; no permission mode can bring it back."
+        title="Tools"
+        description="One switch controls a whole group. “Ask first” puts that group behind the permission gate. Off wins everywhere, including per-chat switches."
       >
         <SettingsCard>
           <SettingsRows>
-            <SettingRow
-              label="Allow Bash in project chats"
-              description="Shell commands are available when a project folder is attached. Commands still follow the approval rules below; turning this off disables Bash everywhere."
-            >
-              <Toggle
-                ariaLabel="Allow Bash in project chats"
-                on={!disabledNativeToolIds.includes("bash")}
-                onChange={(next) => setNativeToolEnabled("bash", next)}
-              />
-            </SettingRow>
-            <SettingRow
+            <ToolGroupRow
+              label="Web search"
+              description="Search current web results when the model needs information it does not have."
+              switchLabel="Allow web search"
+              available={defaultWebSearchEnabled}
+              onAvailabilityChange={setDefaultWebSearchEnabled}
+              approvalIds={["web_search"]}
+              protectedToolIds={protectedToolIds}
+              onApprovalChange={setApproval}
+            />
+            <ToolGroupRow
+              label="Project files"
+              description="Read, edit, write, search, and list files inside an attached project."
+              switchLabel="Allow project file tools"
+              available={filesAvailable}
+              onAvailabilityChange={(on) => setNativeToolsEnabled(PROJECT_FILE_TOOLS, on)}
+              approvalIds={PROJECT_FILE_TOOLS}
+              protectedToolIds={protectedToolIds}
+              onApprovalChange={setApproval}
+            />
+            <ToolGroupRow
+              label="Bash commands"
+              description="Run shell commands inside an attached project."
+              switchLabel="Allow Bash in project chats"
+              available={bashAvailable}
+              onAvailabilityChange={(on) => setNativeToolEnabled("bash", on)}
+              approvalIds={["bash"]}
+              protectedToolIds={protectedToolIds}
+              onApprovalChange={setApproval}
+            />
+            <ToolGroupRow
               label="Code execution"
-              description="Run JavaScript locally to calculate results and process supplied text or file contents. It runs in an isolated sandbox with no network or direct file access, a 5-second limit, and 64 MB of guest memory. File changes use the file tools and permissions below."
-            >
-              <Toggle
-                ariaLabel="Code execution"
-                on={codeExecutionEnabled}
-                onChange={setCodeExecutionEnabled}
-              />
-            </SettingRow>
-          </SettingsRows>
-          <div className="border-t border-[var(--color-border)] px-5 py-3">
-            <p className="text-[13px] font-medium text-white">Calls that need approval</p>
-            <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--color-text-dim)]">
-              Checked tools pass through the permission gate. Everything else runs as before. Web search and
-              artifacts are enabled for new chats in Chat defaults.
-            </p>
-          </div>
-          <SettingsRows>
-            {PERMISSION_TOOL_CATALOGUE.map((tool) => {
-              const checked = protectedToolIds.includes(tool.id);
-              return (
-                <SettingRow key={tool.id} label={tool.label} description={tool.description} className="py-3.5">
-                  <SettingsCheckbox
-                    label={`Require approval for ${tool.label}`}
-                    checked={checked}
-                    onChange={(next) => {
-                      const updated = next
-                        ? [...protectedToolIds, tool.id]
-                        : protectedToolIds.filter((id) => id !== tool.id);
-                      setProtectedToolIds(updated);
-                    }}
-                  />
-                </SettingRow>
-              );
-            })}
+              description="Run JavaScript in an isolated sandbox to calculate results and transform supplied text or file contents. File changes use the project file tools and their permissions."
+              switchLabel="Allow code execution"
+              available={codeExecutionEnabled}
+              onAvailabilityChange={setCodeExecutionEnabled}
+              approvalIds={["code_execution"]}
+              protectedToolIds={protectedToolIds}
+              onApprovalChange={setApproval}
+            />
+            <ToolGroupRow
+              label="Create files and previews"
+              description="Deliver self-contained pages, documents, and code as downloadable artifacts."
+              switchLabel="Allow creating files and previews"
+              available={artifactsEnabled}
+              onAvailabilityChange={setArtifactsEnabled}
+              approvalIds={["create_artifact"]}
+              protectedToolIds={protectedToolIds}
+              onApprovalChange={setApproval}
+            />
+            <ToolGroupRow
+              label="Ask with choices"
+              description="Ask multiple-choice questions inside chat when a decision would change the outcome."
+              switchLabel="Allow asking with choices"
+              available={interactiveAnswersEnabled}
+              onAvailabilityChange={setInteractiveAnswersEnabled}
+              protectedToolIds={protectedToolIds}
+              onApprovalChange={setApproval}
+            />
+            <ToolGroupRow
+              label="MCP tools"
+              description="Tools exposed by connected MCP servers. Each server's own approvals are managed under Connected tools."
+              switchLabel="Allow MCP tools"
+              available={featureFlags.mcp}
+              onAvailabilityChange={(on) => setFeatureFlag("mcp", on)}
+              approvalIds={[MCP_PROTECTED_CAPABILITY_ID]}
+              protectedToolIds={protectedToolIds}
+              onApprovalChange={setApproval}
+            />
           </SettingsRows>
         </SettingsCard>
-        <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--color-text-dim)]">
-          The MCP entry covers every MCP-backed tool ({MCP_PROTECTED_CAPABILITY_ID}__*) without listing each server.
-          Native file tools only exist while a project folder is attached. Each chat can switch Bash off for itself
-          from the “This chat” menu; a chat cannot switch on a tool that is off here.
-        </p>
-        {disabledNativeToolIds.includes("bash") && (
+        {!filesAvailable && (
+          <div className="mt-3">
+            <SettingsCallout tone="warning" title="Project files are off everywhere">
+              The assistant cannot read or change project files in any chat. Re-enable the group above to
+              restore file access.
+            </SettingsCallout>
+          </div>
+        )}
+        {!bashAvailable && (
           <div className="mt-3">
             <SettingsCallout tone="warning" title="Bash is off everywhere">
-              The assistant will not offer shell commands in any chat. Re-enable it above to let it run commands in a project.
+              The assistant will not offer shell commands in any chat. Re-enable the group above to let it
+              run commands in a project.
             </SettingsCallout>
           </div>
         )}
@@ -181,13 +270,13 @@ export function ToolsAndAccessSettings() {
       >
         <SettingsCard>
           <div className="border-b border-[var(--color-border)] px-5 py-3">
-            <p className="text-[13px] font-medium text-white">Safety controls</p>
+            <p className="text-[13px] font-medium text-white">Server transports</p>
             <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--color-text-dim)]">
-              Turning a control off removes it from new chat tool snapshots immediately.
+              Turning a transport off removes it from new chat tool snapshots immediately.
             </p>
           </div>
           <SettingsRows>
-            {FEATURE_FLAGS.map(([flag, label, description]) => (
+            {TRANSPORT_FLAGS.map(([flag, label, description]) => (
               <SettingRow key={flag} label={label} description={description} className="py-3.5">
                 <SettingsCheckbox
                   label={label}

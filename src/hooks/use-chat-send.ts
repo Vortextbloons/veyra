@@ -1,5 +1,6 @@
 import { useCallback } from "react";
-import { aiScheduler } from "@/lib/ai-scheduler";
+import { isAgentRunActive, runAgentSend } from "@/lib/agent-run-control";
+import { abortActiveMemoryExtractions } from "@/modules/memory/memory-service";
 import type { MessageAttachment } from "@/lib/message-attachments";
 import { useChatStore } from "@/stores/chat-store";
 import { useAgentStore } from "@/modules/agents/agent-store";
@@ -31,7 +32,7 @@ export function useChatSend({
 }: UseChatSendOptions) {
   const setModelLoadProgress = useChatStore((state) => state.setModelLoadProgress);
   /**
-   * Sends one request through the scheduler.
+   * Sends one request to the Pi agent.
    *
    * `retry` replays a past request: it reuses the recorded Skill invocations
    * instead of resolving the current library, so an edited or deleted Skill
@@ -45,8 +46,8 @@ export function useChatSend({
     const state = useAgentStore.getState();
     if (state.runtimeAvailable !== true) return;
     const projectPath = state.projectPath.trim();
-    const scheduler = aiScheduler.getSchedulerSnapshot();
-    if ([scheduler.activeJob, ...scheduler.queuedJobs].some((job) => job?.type === "agent_pi" && job.conversationId === `agent:${projectId ?? projectPath}`)) return;
+    const scope = { projectId: projectId ?? null, projectPath };
+    if (isAgentRunActive(scope)) return;
     if (state.sessions.some((session) => session.status === "running" && session.projectId === projectId && session.projectPath.trim() === projectPath)) return;
     const continueSessionId = state.activeSessionId;
     const providerBaseUrl = useProviderStore.getState().cloudProviders.find((provider) => provider.id === selectedProvider)?.baseUrl;
@@ -55,46 +56,40 @@ export function useChatSend({
     const replaceSystemPrompt = settings.systemPromptReplacesDefault;
     const reasoningLevel = settings.reasoningLevelByModel[reasoningModelKey(selectedProvider, selectedModel, providerBaseUrl)] ?? settings.reasoningLevel;
     const prompt = [trimmed, ...effectiveAttachments.filter((attachment) => attachment.fileType === "text").map((attachment) => `Attached file: ${attachment.name}\n${attachment.textContent ?? ""}`)].filter(Boolean).join("\n\n");
-    aiScheduler.abortActiveBackgroundJob();
-    aiScheduler.enqueueAiJob({
-      type: "agent_pi", conversationId: `agent:${projectId ?? projectPath}`, priority: 0,
-      title: retry ? "Repeating a request" : "Responding in Chat", description: trimmed.slice(0, 80) || "Reading attachments",
-      prompt, model: selectedModel,
-      run: async (signal) => {
-        const onAbort = () => {
-          for (const session of useAgentStore.getState().sessions) {
-            if (session.status === "running" && session.projectId === projectId && session.projectPath.trim() === projectPath) useAgentStore.getState().stopSession(session.id);
-          }
-        };
-        signal.addEventListener("abort", onAbort, { once: true });
-        try {
-          if (signal.aborted) throw new DOMException("Chat cancelled", "AbortError");
-          if (selectedProvider === "lm-studio") {
-            const { prepareAgentLmStudioModel } = await import("@/lib/lm-model-session");
-            await prepareAgentLmStudioModel(selectedModel, selectedModelContextSettings.contextLength, signal, (phase: string, percent?: number) => {
-              setModelLoadProgress(phase === "ready" ? null : { phase: phase as "unloading" | "loading", percent });
-            });
-          }
-          if (signal.aborted) throw new DOMException("Chat cancelled", "AbortError");
-          const id = await useAgentStore.getState().startSession({
-            continueSessionId, projectId: projectId ?? null, projectPath,
-            displayPrompt: trimmed || (effectiveAttachments.some((attachment) => attachment.fileType === "image") ? "Describe the attached image." : "Read the attached file."),
-            prompt: prompt || "Describe the attached image.", model: selectedModel,
-            contextLength: selectedModelContextSettings.contextLength,
-            reservedOutputTokens: selectedModelContextSettings.reservedOutputTokens,
-            providerId: selectedProvider, providerBaseUrl, reasoningLevel,
-            images: effectiveAttachments.filter((attachment) => attachment.fileType === "image").map((attachment) => ({ data: attachment.dataUrl.split(",")[1], mimeType: attachment.mimeType })),
-            attachments: effectiveAttachments, webSearchEnabled: effectiveWebSearchEnabled,
-            systemPrompt: systemPrompt || undefined,
-            replaceSystemPrompt,
-            retrySkillInvocations: retry?.skillInvocations,
-          });
-          return { prompt, output: useAgentStore.getState().sessions.find((session) => session.id === id)?.summary };
-        } finally {
-          signal.removeEventListener("abort", onAbort);
-          setModelLoadProgress(null);
+    abortActiveMemoryExtractions();
+    void runAgentSend(scope, async (signal) => {
+      const onAbort = () => {
+        for (const session of useAgentStore.getState().sessions) {
+          if (session.status === "running" && session.projectId === projectId && session.projectPath.trim() === projectPath) useAgentStore.getState().stopSession(session.id);
         }
-      },
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        if (signal.aborted) throw new DOMException("Chat cancelled", "AbortError");
+        if (selectedProvider === "lm-studio") {
+          const { prepareAgentLmStudioModel } = await import("@/lib/lm-model-session");
+          await prepareAgentLmStudioModel(selectedModel, selectedModelContextSettings.contextLength, signal, (phase: string, percent?: number) => {
+            setModelLoadProgress(phase === "ready" ? null : { phase: phase as "unloading" | "loading", percent });
+          });
+        }
+        if (signal.aborted) throw new DOMException("Chat cancelled", "AbortError");
+        await useAgentStore.getState().startSession({
+          continueSessionId, projectId: projectId ?? null, projectPath,
+          displayPrompt: trimmed || (effectiveAttachments.some((attachment) => attachment.fileType === "image") ? "Describe the attached image." : "Read the attached file."),
+          prompt: prompt || "Describe the attached image.", model: selectedModel,
+          contextLength: selectedModelContextSettings.contextLength,
+          reservedOutputTokens: selectedModelContextSettings.reservedOutputTokens,
+          providerId: selectedProvider, providerBaseUrl, reasoningLevel,
+          images: effectiveAttachments.filter((attachment) => attachment.fileType === "image").map((attachment) => ({ data: attachment.dataUrl.split(",")[1], mimeType: attachment.mimeType })),
+          attachments: effectiveAttachments, webSearchEnabled: effectiveWebSearchEnabled,
+          systemPrompt: systemPrompt || undefined,
+          replaceSystemPrompt,
+          retrySkillInvocations: retry?.skillInvocations,
+        });
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+        setModelLoadProgress(null);
+      }
     });
   }, [projectId, selectedModel, selectedProvider, supportsImages, effectiveWebSearchEnabled, selectedModelContextSettings.contextLength, selectedModelContextSettings.reservedOutputTokens, setModelLoadProgress]);
   const handleSend = useCallback((text: string, attachments?: MessageAttachment[]) => send(text, attachments), [send]);

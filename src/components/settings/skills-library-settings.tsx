@@ -12,6 +12,7 @@ import {
   EmptyState,
   SettingsCallout,
   SettingsCard,
+  SettingsCheckbox,
   SettingsHeader,
   SettingsPanel,
   SettingsRows,
@@ -284,12 +285,10 @@ export function SkillsLibrarySettings() {
               description="Show Skills in the composer and allow them to apply to requests."
               className="py-3.5"
             >
-              <input
-                type="checkbox"
-                aria-label="Enable Skills"
+              <SettingsCheckbox
+                label="Enable Skills"
                 checked={skillsEnabled}
-                onChange={(event) => setFeatureFlag(event.target.checked)}
-                className="size-4 accent-[var(--color-accent)]"
+                onChange={setFeatureFlag}
               />
             </SettingRow>
             <SettingRow
@@ -301,13 +300,11 @@ export function SkillsLibrarySettings() {
               }
               className="py-3.5"
             >
-              <input
-                type="checkbox"
-                aria-label="Let the model choose Skills"
+              <SettingsCheckbox
+                label="Let the model choose Skills"
                 checked={modelInvocationDefault}
                 disabled={!skillsEnabled}
-                onChange={(event) => setModelInvocationDefault(event.target.checked)}
-                className="size-4 accent-[var(--color-accent)] disabled:opacity-45"
+                onChange={setModelInvocationDefault}
               />
             </SettingRow>
           </SettingsRows>

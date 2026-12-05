@@ -7,7 +7,7 @@ import { ModelLoadingBar } from "@/components/model-loading-bar";
 import { AgentsPanel } from "@/modules/agents/components/agents-panel";
 import { Composer } from "@/modules/chat/components/composer";
 import { ContextMeterButton } from "@/modules/chat/components/context-meter";
-import { aiScheduler } from "@/lib/ai-scheduler";
+import { abortAgentRuns, getAgentRunSnapshot, scopeKey, subscribeToAgentRuns } from "@/lib/agent-run-control";
 import { useAgentStore } from "@/modules/agents/agent-store";
 import { useProjectStore } from "@/modules/projects/project-store";
 import { useBashAvailability } from "@/modules/agents/use-bash-availability";
@@ -22,11 +22,12 @@ export function ChatPanel({
   agentProjectPath = "", onAgentProjectPathChange, onAgentRuntimeCheck, onAgentSessionStop, onRetryRequest,
 }: ChatPanelProps) {
   const [suggestedPrompt, setSuggestedPrompt] = useState("");
-  const scheduler = useSyncExternalStore((listener) => aiScheduler.subscribeToScheduler(listener), () => aiScheduler.getSchedulerSnapshot());
+  const runScopes = useSyncExternalStore(subscribeToAgentRuns, getAgentRunSnapshot, getAgentRunSnapshot).scopes;
   const project = useProjectStore((state) => state.projects.find((item) => item.id === state.activeProjectId));
-  const pendingJob = [scheduler.activeJob, ...scheduler.queuedJobs].find((job) => job?.type === "agent_pi" && job.conversationId === `agent:${project?.id ?? agentProjectPath.trim()}`);
+  const activeScopeKey = project?.id ?? agentProjectPath.trim();
+  const pendingRun = runScopes.some((scope) => scopeKey(scope) === activeScopeKey);
   const running = agentSessions.find((session) => session.projectId === project?.id && session.projectPath === agentProjectPath && session.status === "running");
-  const busy = Boolean(running || pendingJob);
+  const busy = Boolean(running || pendingRun);
   // Bash is only exposed while a project folder is attached, so this probe
   // only matters there.
   const bashAvailability = useBashAvailability(Boolean(agentProjectPath.trim()));
@@ -40,7 +41,7 @@ export function ChatPanel({
     }));
   }, [models, favoriteModels, currentProvider?.name]);
   const stop = () => {
-    if (pendingJob) aiScheduler.cancelAiJob(pendingJob.id);
+    abortAgentRuns((scope) => scopeKey(scope) === activeScopeKey);
     if (running) onAgentSessionStop?.(running.id);
   };
   return <AgentsPanel

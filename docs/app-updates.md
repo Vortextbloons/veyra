@@ -1,10 +1,10 @@
 # Desktop updates
 
-Veyra checks GitHub Releases after startup and stages the Windows installer while the app remains usable. Automatic checking also enables automatic downloading; disabling it leaves manual checks and downloads available. Downloading never closes the app. A second action, **Restart to update**, saves conversations and launches the staged installer with Tauri NSIS `/S /UPDATE /R` flags (quiet update and reopen). Windows permissions can still affect installation.
+Veyra checks GitHub Releases after startup but never downloads in the background. The update banner opens a centered release-notes dialog where the user decides when to install. **Install update** stages the verified installer while the app stays usable; **Restart to install** then saves conversations and launches it with Tauri NSIS `/S /UPDATE /R` flags (quiet update and reopen). Windows permissions can still affect installation.
 
 ## Where to change behavior
 
-- `src/lib/update-config.ts`: repository, startup delay, automatic download policy.
+- `src/lib/update-config.ts`: repository and startup delay. Checking never downloads; installation is user-triggered from the release dialog.
 - `src/lib/app-update.ts`: release metadata mapping and IPC transport. GitHub asset `digest` supplies SHA-256; releases without it require manual installation.
 - `src/stores/update-store.ts`: download, ready, restart and error states. Failed installation keeps the prepared release for retry.
 - `src-tauri/src/app_update.rs`: official repository allowlist, download size/time limits, backend-owned staging, SHA-256 verification before preparation and again before execution, installer arguments. Repository changes must also update this backend allowlist.
@@ -18,4 +18,4 @@ Keep release lookup separate from preparation and installation. A future version
 
 ## Release verification
 
-Run frontend tests/build/lint and Rust checks. On an installed per-user Windows build, publish a newer test release and verify: background download leaves the app usable; download errors allow retry; restart saves current conversations; NSIS installs quietly and reopens at the new version; custom install locations persist; missing or altered installer bytes cannot execute. Also test close during download and any supported machine-wide installation. Unit/build checks do not replace this installed-build smoke test.
+Run frontend tests/build/lint and Rust checks. On an installed per-user Windows build, publish a newer test release and verify: no download occurs before the user opens the release dialog; staging from that dialog leaves the app usable; download errors allow retry; restart saves current conversations; NSIS installs quietly and reopens at the new version; custom install locations persist; missing or altered installer bytes cannot execute. Also test close during download and any supported machine-wide installation. Unit/build checks do not replace this installed-build smoke test.

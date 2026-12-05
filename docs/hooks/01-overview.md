@@ -6,7 +6,7 @@ React hooks used across Veyra's frontend.
 
 | Hook | File | Purpose |
 |------|------|---------|
-| `useChatSend` | `src/hooks/use-chat-send.ts` | Builds the `agent_pi` job: prompt, model, reasoning, attachments, LM Studio model load |
+| `useChatSend` | `src/hooks/use-chat-send.ts` | Dispatches the Pi run: prompt, model, reasoning, attachments, LM Studio model load |
 | `useChatPipeline` | `src/hooks/use-chat-pipeline.ts` | Provider/model selection plus `handleSend`, `handleNewChat`, `handleDeleteChat` |
 | `useChatAttachments` | `src/hooks/use-chat-attachments.ts` | Attachment filtering and validation |
 | `useChatContextPanel` | `src/hooks/use-chat-context-panel.ts` | Resolved context length, reserved output tokens, context stats |
@@ -17,12 +17,6 @@ React hooks used across Veyra's frontend.
 | Hook | File | Purpose |
 |------|------|---------|
 | `useAgentDispatch` | `src/hooks/use-agent-dispatch.ts` | Session list, active session, runtime check, workspace sessions |
-
-## Scheduler Hooks
-
-| Hook | File | Purpose |
-|------|------|---------|
-| `useAiScheduler` | `src/hooks/use-ai-scheduler.ts` | Subscribe to scheduler snapshots |
 
 ## UI Hooks
 

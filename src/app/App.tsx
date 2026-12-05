@@ -6,7 +6,8 @@ import { TitleBar } from "@/app/components/title-bar";
 import { PrimarySidebar } from "@/app/components/primary-sidebar";
 import { RecentChats } from "@/components/recent-chats";
 import { ChatPanel } from "@/app/components/chat-panel";
-import { aiScheduler } from "@/lib/ai-scheduler";
+import { abortAgentRuns } from "@/lib/agent-run-control";
+import { abortActiveMemoryExtractions } from "@/modules/memory/memory-service";
 import type { ContextStats, RecentChatsItem } from "@/modules/chat/chat-types";
 import { DialogSurface } from "@/components/dialog-surface";
 import { ShutdownOverlay } from "@/app/components/shutdown-overlay";
@@ -210,10 +211,8 @@ function App() {
 
   const handleDeleteAllChats = useCallback(() => {
     pipelineHandleNewChat();
-    const snapshot = aiScheduler.getSchedulerSnapshot();
-    for (const job of snapshot.queuedJobs) {
-      aiScheduler.cancelAiJob(job.id);
-    }
+    abortAgentRuns();
+    abortActiveMemoryExtractions();
     deleteAllConversations();
     useAgentStore.getState().clearSessions();
   }, [pipelineHandleNewChat, deleteAllConversations]);

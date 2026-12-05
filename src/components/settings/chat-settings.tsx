@@ -7,6 +7,7 @@ import {
   SettingsHeader,
   SettingsPanel,
   SettingsRows,
+  settingsButtonClass,
   settingsTextareaClass,
 } from "./settings-ui";
 
@@ -16,12 +17,7 @@ export function ChatSettings() {
   const systemPromptReplacesDefault = useSettingsStore((s) => s.systemPromptReplacesDefault);
   const setSystemPromptReplacesDefault = useSettingsStore((s) => s.setSystemPromptReplacesDefault);
 
-  const defaultWebSearchEnabled = useSettingsStore((s) => s.defaultWebSearchEnabled);
-  const setDefaultWebSearchEnabled = useSettingsStore((s) => s.setDefaultWebSearchEnabled);
-  const artifactsEnabled = useSettingsStore((s) => s.artifactsEnabled);
-  const setArtifactsEnabled = useSettingsStore((s) => s.setArtifactsEnabled);
-  const interactiveAnswersEnabled = useSettingsStore((s) => s.interactiveAnswersEnabled);
-  const setInteractiveAnswersEnabled = useSettingsStore((s) => s.setInteractiveAnswersEnabled);
+  const openTools = useSettingsStore((s) => s.openSettings);
 
   const promptIsEmpty = !defaultSystemPrompt.trim();
 
@@ -72,41 +68,18 @@ export function ChatSettings() {
 
       <SettingsPanel
         title="New chats"
-        description="These are defaults. Turn any of them on or off for one chat from the composer."
+        description="Web search, files and previews, and choices are tool defaults now."
       >
         <SettingsCard>
-          <SettingsRows>
-            <SettingRow
-              label="Web search in new chats"
-              description="Start new chats with web search on. The model still decides when a search is needed, and connectivity can block it."
-            >
-              <Toggle
-                ariaLabel="Web search in new chats"
-                on={defaultWebSearchEnabled}
-                onChange={setDefaultWebSearchEnabled}
-              />
-            </SettingRow>
-            <SettingRow
-              label="Create files and previews"
-              description="Let the model display interactive HTML in chat and attach files you can download."
-            >
-              <Toggle
-                ariaLabel="Create files and previews"
-                on={artifactsEnabled}
-                onChange={setArtifactsEnabled}
-              />
-            </SettingRow>
-            <SettingRow
-              label="Ask with choices"
-              description="Let the model ask multiple-choice questions inside chat when a decision would change the outcome."
-            >
-              <Toggle
-                ariaLabel="Ask with choices"
-                on={interactiveAnswersEnabled}
-                onChange={setInteractiveAnswersEnabled}
-              />
-            </SettingRow>
-          </SettingsRows>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <p className="min-w-0 max-w-[62ch] text-[12.5px] leading-relaxed text-[var(--color-text-dim)]">
+              Turn those groups on or off together in Tools &amp; access. Each chat can still override
+              what it needs from the composer.
+            </p>
+            <button type="button" onClick={() => openTools("tools")} className={settingsButtonClass}>
+              Open Tools &amp; access
+            </button>
+          </div>
         </SettingsCard>
       </SettingsPanel>
 

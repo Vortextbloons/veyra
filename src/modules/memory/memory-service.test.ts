@@ -4,15 +4,14 @@ const mocks = vi.hoisted(() => ({
   key: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
   primary: null as string | null,
   backup: null as string | null,
-  jobs: [] as Array<{ run: (signal: AbortSignal) => Promise<unknown> }>,
   sendChat: vi.fn(),
-  cancelAiJob: vi.fn(),
+  pipelineDone: vi.fn(),
+  restoreFailure: vi.fn(),
   backgroundJobsEnabled: true,
   selectedModel: "local-model",
   failRestore: false,
-  liveJobIds: new Set<string>(),
-  schedulerListeners: new Set<() => void>(),
 }));
+
 vi.mock("@/modules/memory/memory-source-policy", () => ({
   prepareMemorySourceValidation: async () => true,
   isKnownMemorySource: () => true,
@@ -21,6 +20,7 @@ vi.mock("@/modules/memory/memory-source-policy", () => ({
 vi.mock("@/stores/settings-store", () => ({ useSettingsStore: { getState: () => ({ backgroundJobsEnabled: mocks.backgroundJobsEnabled }) } }));
 vi.mock("@/stores/provider-store", () => ({ useProviderStore: { getState: () => ({ selectedProvider: "lm-studio", selectedModel: mocks.selectedModel }) } }));
 vi.mock("@/lib/connectivity/provider-connectivity", () => ({ isProviderAllowedForConnectivity: () => true }));
+vi.mock("@/lib/agent-run-control", () => ({ waitForAgentRunsIdle: async () => {} }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, args?: { memoryJson?: string }) => {
@@ -34,86 +34,96 @@ vi.mock("@tauri-apps/api/core", () => ({
   }),
 }));
 
-vi.mock("@/lib/ai-scheduler", () => ({
-  aiScheduler: {
-    enqueueAiJob: (job: { run: (signal: AbortSignal) => Promise<unknown> }) => {
-      mocks.jobs.push(job);
-      const id = `memory-job-${mocks.jobs.length - 1}`;
-      mocks.liveJobIds.add(id);
-      for (const listener of mocks.schedulerListeners) listener();
-      return id;
-    },
-    cancelAiJob: mocks.cancelAiJob,
-    subscribeToScheduler: (listener: () => void) => {
-      mocks.schedulerListeners.add(listener);
-      return () => mocks.schedulerListeners.delete(listener);
-    },
-    getSchedulerSnapshot: () => ({ activeJob: null, queuedJobs: [...mocks.liveJobIds].map((id) => ({ id })) }),
-  },
-}));
-
 vi.mock("@/lib/providers", () => ({
   getProviderAdapter: () => ({ sendChat: mocks.sendChat }),
 }));
 
 vi.mock("@/lib/lm-model-session", () => ({
   runPostChatModelPipeline: async (options: { runTitle: () => Promise<unknown> }) => {
-    await options.runTitle();
-    if (mocks.failRestore) throw new Error("Model restore failed");
+    try {
+      await options.runTitle();
+      if (mocks.failRestore) {
+        mocks.restoreFailure();
+        throw new Error("Model restore failed");
+      }
+    } finally {
+      mocks.pipelineDone();
+    }
   },
 }));
+
+const shortTurn = {
+  sourceType: "chat" as const,
+  sourceId: "chat",
+  turnId: "turn",
+  userText: "I prefer concise answers.",
+  assistantText: "",
+  model: "local-model",
+  providerId: "lm-studio",
+};
 
 beforeEach(() => {
   mocks.primary = null;
   mocks.backup = null;
-  mocks.jobs = [];
   mocks.sendChat.mockReset();
-  mocks.cancelAiJob.mockReset();
+  mocks.sendChat.mockResolvedValue(undefined);
+  mocks.pipelineDone.mockReset();
+  mocks.restoreFailure.mockReset();
   mocks.backgroundJobsEnabled = true;
   mocks.selectedModel = "local-model";
   mocks.failRestore = false;
-  mocks.liveJobIds.clear();
-  mocks.schedulerListeners.clear();
-  mocks.cancelAiJob.mockImplementation((id: string) => {
-    mocks.liveJobIds.delete(id);
-    for (const listener of mocks.schedulerListeners) listener();
-  });
   vi.resetModules();
 });
 
 describe("memory service", () => {
-  it("allows a turn to be queued again after external queue cancellation", async () => {
+  it("deduplicates an in-flight turn and allows it again after completion", async () => {
     const { useMemoryStore } = await import("@/modules/memory/memory-store");
     await useMemoryStore.getState().initialize();
     await useMemoryStore.getState().setEnabled(true);
     const { queueMemoryExtraction } = await import("@/modules/memory/memory-service");
-    const turn = { sourceType: "chat" as const, sourceId: "chat", turnId: "external-cancel", userText: "I prefer concise answers.", assistantText: "", model: "local-model", providerId: "lm-studio" };
-    queueMemoryExtraction(turn);
-    await vi.waitFor(() => expect(mocks.jobs).toHaveLength(1));
-    mocks.cancelAiJob("memory-job-0");
-    queueMemoryExtraction(turn);
-    await vi.waitFor(() => expect(mocks.jobs).toHaveLength(2));
+
+    let release!: () => void;
+    mocks.sendChat.mockImplementation(async () => new Promise<void>((done) => { release = done; }));
+    queueMemoryExtraction(shortTurn);
+    await vi.waitFor(() => expect(mocks.sendChat).toHaveBeenCalledOnce());
+    queueMemoryExtraction(shortTurn);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mocks.sendChat).toHaveBeenCalledOnce();
+
+    release();
+    await vi.waitFor(() => expect(mocks.pipelineDone).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    queueMemoryExtraction(shortTurn);
+    await vi.waitFor(() => expect(mocks.sendChat).toHaveBeenCalledTimes(2));
   });
 
-  it("keeps committed facts if final model preparation fails and reports invalid extraction", async () => {
+  it("keeps committed facts if final model preparation fails", async () => {
     const { useMemoryStore } = await import("@/modules/memory/memory-store");
     await useMemoryStore.getState().initialize();
     await useMemoryStore.getState().setEnabled(true);
     const { queueMemoryExtraction } = await import("@/modules/memory/memory-service");
-    const turn = { sourceType: "chat" as const, sourceId: "chat", turnId: "restore", userText: "I prefer concise answers.", assistantText: "", model: "local-model", providerId: "lm-studio" };
-    queueMemoryExtraction(turn);
-    await vi.waitFor(() => expect(mocks.jobs).toHaveLength(1));
-    mocks.sendChat.mockImplementation(async (options: { onChunk: (text: string, done: boolean) => void }) => {
-      options.onChunk('{"facts":["I prefer concise answers."]}', false);
+    mocks.sendChat.mockImplementation(async (options: { onChunk: (text: string) => void }) => {
+      options.onChunk('{"facts":["I prefer concise answers."]}');
     });
     mocks.failRestore = true;
-    await expect(mocks.jobs[0].run(new AbortController().signal)).rejects.toThrow("Model restore failed");
+
+    queueMemoryExtraction(shortTurn);
+    await vi.waitFor(() => expect(mocks.restoreFailure).toHaveBeenCalledOnce());
     expect(useMemoryStore.getState().records).toHaveLength(1);
-    mocks.failRestore = false;
-    mocks.sendChat.mockResolvedValue(undefined);
-    queueMemoryExtraction({ ...turn, turnId: "invalid" });
-    await vi.waitFor(() => expect(mocks.jobs).toHaveLength(2));
-    await expect(mocks.jobs[1].run(new AbortController().signal)).rejects.toThrow("invalid facts");
+  });
+
+  it("ignores invalid extraction output", async () => {
+    const { useMemoryStore } = await import("@/modules/memory/memory-store");
+    await useMemoryStore.getState().initialize();
+    await useMemoryStore.getState().setEnabled(true);
+    const { queueMemoryExtraction } = await import("@/modules/memory/memory-service");
+    mocks.sendChat.mockImplementation(async (options: { onChunk: (text: string) => void }) => {
+      options.onChunk("not json");
+    });
+
+    queueMemoryExtraction(shortTurn);
+    await vi.waitFor(() => expect(mocks.pipelineDone).toHaveBeenCalledOnce());
+    expect(useMemoryStore.getState().records).toEqual([]);
   });
 
   it("respects the background jobs switch and skips stale local model work", async () => {
@@ -121,16 +131,16 @@ describe("memory service", () => {
     await useMemoryStore.getState().initialize();
     await useMemoryStore.getState().setEnabled(true);
     const { queueMemoryExtraction } = await import("@/modules/memory/memory-service");
-    const turn = { sourceType: "chat" as const, sourceId: "chat", turnId: "policy", userText: "I prefer concise answers.", assistantText: "", model: "local-model", providerId: "lm-studio" };
+
     mocks.backgroundJobsEnabled = false;
-    queueMemoryExtraction(turn);
+    queueMemoryExtraction(shortTurn);
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(mocks.jobs).toHaveLength(0);
+    expect(mocks.sendChat).not.toHaveBeenCalled();
+
     mocks.backgroundJobsEnabled = true;
-    queueMemoryExtraction(turn);
-    await vi.waitFor(() => expect(mocks.jobs).toHaveLength(1));
+    queueMemoryExtraction(shortTurn);
     mocks.selectedModel = "new-model";
-    await mocks.jobs[0].run(new AbortController().signal);
+    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(mocks.sendChat).not.toHaveBeenCalled();
   });
 
@@ -140,47 +150,41 @@ describe("memory service", () => {
     await useMemoryStore.getState().setEnabled(true);
     const { queueMemoryExtraction } = await import("@/modules/memory/memory-service");
     const { notifyMemoryDeletion } = await import("@/modules/memory/memory-lifecycle");
-    queueMemoryExtraction({ sourceType: "chat", sourceId: "deleted-chat", turnId: "deleted-turn", userText: "I prefer concise answers.", assistantText: "", model: "local-model", providerId: "lm-studio" });
-    await vi.waitFor(() => expect(mocks.jobs).toHaveLength(1));
-    let releaseProvider!: () => void;
-    mocks.sendChat.mockImplementation(async (options: { onChunk: (text: string, done: boolean) => void }) => {
-      options.onChunk('{"facts":["I prefer concise answers."]}', false);
-      await new Promise<void>((resolve) => { releaseProvider = resolve; });
+
+    let release!: () => void;
+    mocks.sendChat.mockImplementation(async (options: { onChunk: (text: string) => void }) => {
+      options.onChunk('{"facts":["I prefer concise answers."]}');
+      await new Promise<void>((done) => { release = done; });
     });
-    const running = mocks.jobs[0].run(new AbortController().signal);
+    queueMemoryExtraction({ ...shortTurn, sourceId: "deleted-chat" });
     await vi.waitFor(() => expect(mocks.sendChat).toHaveBeenCalledOnce());
+
     notifyMemoryDeletion({ sourceType: "chat", sourceId: "deleted-chat" });
-    releaseProvider();
-    await running;
+    release();
+    await vi.waitFor(() => expect(mocks.pipelineDone).toHaveBeenCalledOnce());
     expect(useMemoryStore.getState().records).toEqual([]);
   });
 
-  it("holds the background job until provider cleanup finishes after cancellation", async () => {
+  it("holds the extraction until provider cleanup finishes after cancellation", async () => {
     const { useMemoryStore } = await import("@/modules/memory/memory-store");
     await useMemoryStore.getState().initialize();
     await useMemoryStore.getState().setEnabled(true);
-    const { queueMemoryExtraction } = await import("@/modules/memory/memory-service");
-    queueMemoryExtraction({
-      sourceType: "chat", sourceId: "chat", turnId: "cleanup",
-      userText: "I prefer concise answers.", assistantText: "",
-      model: "local-model", providerId: "lm-studio",
-    });
-    await vi.waitFor(() => expect(mocks.jobs).toHaveLength(1));
-    let releaseProvider!: () => void;
+    const { queueMemoryExtraction, abortActiveMemoryExtractions } = await import("@/modules/memory/memory-service");
+
+    let release!: () => void;
     mocks.sendChat.mockImplementation(async (options: { onComplete: () => void }) => {
       options.onComplete();
-      await new Promise<void>((resolve) => { releaseProvider = resolve; });
+      await new Promise<void>((done) => { release = done; });
     });
-    const controller = new AbortController();
-    let finished = false;
-    const running = mocks.jobs[0].run(controller.signal).finally(() => { finished = true; });
+    queueMemoryExtraction(shortTurn);
     await vi.waitFor(() => expect(mocks.sendChat).toHaveBeenCalledOnce());
-    controller.abort();
+
+    abortActiveMemoryExtractions();
     await Promise.resolve();
     await Promise.resolve();
-    expect(finished).toBe(false);
-    releaseProvider();
-    await running;
+    expect(mocks.pipelineDone).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(mocks.pipelineDone).toHaveBeenCalledOnce());
     expect(useMemoryStore.getState().records).toEqual([]);
   });
 
@@ -210,9 +214,12 @@ describe("memory service", () => {
     const { useMemoryStore } = await import("@/modules/memory/memory-store");
     await useMemoryStore.getState().initialize();
     await useMemoryStore.getState().setEnabled(true);
-    await vi.waitFor(() => expect(mocks.primary).not.toBeNull());
-
     const { queueMemoryExtraction } = await import("@/modules/memory/memory-service");
+
+    mocks.sendChat.mockImplementation(async (options: { messages: Array<{ content: string }>; onChunk: (chunk: string) => void; onComplete: () => void }) => {
+      options.onChunk('{"facts":["The user prefers concise technical explanations.", "api_key=sk-12345678901234567890"]}');
+      options.onComplete();
+    });
     queueMemoryExtraction({
       sourceType: "chat",
       sourceId: "conversation-1",
@@ -222,16 +229,7 @@ describe("memory service", () => {
       model: "local-model",
       providerId: "lm-studio",
     });
-    await vi.waitFor(() => expect(mocks.jobs).toHaveLength(1));
-
-    mocks.sendChat.mockImplementation(async (options: { messages: Array<{ content: string }>; onChunk: (chunk: string, done: boolean) => void; onComplete: () => void }) => {
-      options.onChunk('{"facts":["The user prefers concise technical explanations.", "api_key=sk-12345678901234567890"]}', false);
-      options.onComplete();
-    });
-    const job = mocks.jobs[0];
-    expect(job).toBeDefined();
-    if (!job) throw new Error("Expected the extraction job to be queued.");
-    await job.run(new AbortController().signal);
+    await vi.waitFor(() => expect(mocks.pipelineDone).toHaveBeenCalledOnce());
 
     expect(mocks.sendChat).toHaveBeenCalledOnce();
     const submitted = JSON.stringify(mocks.sendChat.mock.calls[0]?.[0]?.messages ?? []);
@@ -242,32 +240,23 @@ describe("memory service", () => {
     ]);
   });
 
-  it("cancels queued extraction when memory is disabled", async () => {
+  it("cancels an in-flight extraction when memory is disabled", async () => {
     const { useMemoryStore } = await import("@/modules/memory/memory-store");
     await useMemoryStore.getState().initialize();
     await useMemoryStore.getState().setEnabled(true);
-    await vi.waitFor(() => expect(mocks.primary).not.toBeNull());
-
     const { queueMemoryExtraction } = await import("@/modules/memory/memory-service");
-    queueMemoryExtraction({
-      sourceType: "chat",
-      sourceId: "conversation-1",
-      turnId: "turn-2",
-      userText: "I prefer short responses in chat.",
-      assistantText: "",
-      model: "local-model",
-      providerId: "lm-studio",
-    });
-    await vi.waitFor(() => expect(mocks.jobs).toHaveLength(1));
-    await useMemoryStore.getState().setEnabled(false);
-    expect(mocks.cancelAiJob).toHaveBeenCalledWith("memory-job-0");
 
-    const job = mocks.jobs[0];
-    expect(job).toBeDefined();
-    if (!job) throw new Error("Expected the extraction job to be queued.");
-    await job.run(new AbortController().signal);
-    expect(mocks.sendChat).not.toHaveBeenCalled();
+    let release!: () => void;
+    mocks.sendChat.mockImplementation(async (options: { onChunk: (text: string) => void }) => {
+      options.onChunk('{"facts":["I prefer concise answers."]}');
+      await new Promise<void>((done) => { release = done; });
+    });
+    queueMemoryExtraction(shortTurn);
+    await vi.waitFor(() => expect(mocks.sendChat).toHaveBeenCalledOnce());
+
+    await useMemoryStore.getState().setEnabled(false);
+    release();
+    await vi.waitFor(() => expect(mocks.pipelineDone).toHaveBeenCalledOnce());
     expect(useMemoryStore.getState().records).toEqual([]);
   });
 });
-

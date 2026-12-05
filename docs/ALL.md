@@ -1,7 +1,7 @@
 # Veyra — Complete Documentation
 > Auto-generated from docs/INDEX.md by scripts/combine-docs.mjs
-> Generated: 2026-11-09T03:57:46.377Z
-> Total files: 55
+> Generated: 2026-12-05T01:32:18.620Z
+> Total files: 54
 
 ## Table of Contents
 
@@ -63,7 +63,6 @@
   - [README](#code-execution-readme)
 - [architecture](#architecture)
   - [01-state-management](#architecture-01-state-management)
-  - [02-ai-scheduler](#architecture-02-ai-scheduler)
   - [03-prompt-construction](#architecture-03-prompt-construction)
   - [04-provider-system](#architecture-04-provider-system)
   - [05-tool-system](#architecture-05-tool-system)
@@ -225,14 +224,15 @@ Veyra is a **local-first AI desktop workspace** built with Tauri v2, React, Type
 # Chat Pipeline
 
 Every chat turn runs on the bundled Pi runtime. Veyra no longer ships an
-in-browser chat orchestrator: the frontend prepares one job, the Rust side owns
-the process, and the transcript is rebuilt from Pi events.
+in-browser chat orchestrator: the frontend dispatches one run, the Rust side
+owns the process, and the transcript is rebuilt from Pi events.
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `src/hooks/use-chat-send.ts` | Builds the `agent_pi` job (prompt, model, reasoning, attachments) |
+| `src/hooks/use-chat-send.ts` | Dispatches the Pi run (prompt, model, reasoning, attachments) |
+| `src/lib/agent-run-control.ts` | Tracks in-flight dispatches for busy state and cancellation |
 | `src/hooks/use-chat-pipeline.ts` | Wires provider/model settings into send and new-chat handlers |
 | `src/modules/agents/agent-store.ts` | Session lifecycle, event log, steering, stop |
 | `src/modules/agents/pi-runtime.ts` | Frontend bridge to the Pi commands (run/stop/steer/check) |
@@ -245,9 +245,9 @@ the process, and the transcript is rebuilt from Pi events.
 
 1. `Composer` calls `handleSend` from `useChatSend`.
 2. `useChatSend` filters attachments, resolves the model's system prompt,
-   reasoning level, and context budget, then enqueues one `agent_pi` job in
-   `aiScheduler` (one job per workspace path).
-3. Inside the job, LM Studio models are loaded first when needed, then
+   reasoning level, and context budget, then starts one tracked agent run
+   (one run per workspace path).
+3. In that run, LM Studio models are loaded first when needed, then
    `agent-store.startSession` composes the prompt (memory + previous transcript
    under one budget), picks the project scope, and dispatches `runPiAgent`.
 4. Pi emits progress; `agent-store` appends `AgentEvent`s to the session.
@@ -257,13 +257,13 @@ the process, and the transcript is rebuilt from Pi events.
    render through their own blocks.
 6. On completion, `pi-conversation-storage` mirrors the session into the
    conversation index and writes the encrypted snapshot, and memory extraction
-   is queued when background jobs are enabled.
+   starts in the background when background jobs are enabled.
 
 ## Stop, Steer, Retry
 
 | Action | Behavior |
 |--------|----------|
-| Stop | `Composer` `onStop` cancels the queued/active job and calls `stopSession`, which aborts the controller and kills the Pi process |
+| Stop | `Composer` `onStop` aborts the in-flight run and calls `stopSession`, which aborts the controller and kills the Pi process |
 | Steer | A running session accepts follow-up text through `steerSession` |
 | Follow-up | Sending while a session is live continues that session (`continueSessionId`) |
 
@@ -428,7 +428,7 @@ of truth and is persisted as-is.
 
 ## Stop / Cancel
 
-Pressing **Escape** (or the stop button) while `busy` cancels the scheduled job
+Pressing **Escape** (or the stop button) while `busy` cancels the in-flight run
 and calls `agent-store.stopSession`, which aborts the request controller and
 terminates the Pi process. The session is marked `stopped` and its events remain
 readable.
@@ -790,7 +790,7 @@ React hooks used across Veyra's frontend.
 
 | Hook | File | Purpose |
 |------|------|---------|
-| `useChatSend` | `src/hooks/use-chat-send.ts` | Builds the `agent_pi` job: prompt, model, reasoning, attachments, LM Studio model load |
+| `useChatSend` | `src/hooks/use-chat-send.ts` | Dispatches the Pi run: prompt, model, reasoning, attachments, LM Studio model load |
 | `useChatPipeline` | `src/hooks/use-chat-pipeline.ts` | Provider/model selection plus `handleSend`, `handleNewChat`, `handleDeleteChat` |
 | `useChatAttachments` | `src/hooks/use-chat-attachments.ts` | Attachment filtering and validation |
 | `useChatContextPanel` | `src/hooks/use-chat-context-panel.ts` | Resolved context length, reserved output tokens, context stats |
@@ -801,12 +801,6 @@ React hooks used across Veyra's frontend.
 | Hook | File | Purpose |
 |------|------|---------|
 | `useAgentDispatch` | `src/hooks/use-agent-dispatch.ts` | Session list, active session, runtime check, workspace sessions |
-
-## Scheduler Hooks
-
-| Hook | File | Purpose |
-|------|------|---------|
-| `useAiScheduler` | `src/hooks/use-ai-scheduler.ts` | Subscribe to scheduler snapshots |
 
 ## UI Hooks
 
@@ -829,7 +823,7 @@ with the in-browser chat orchestrator. Those actions are now session operations
 
 # Hooks
 
-React hooks used across Veyra's frontend for chat, scheduling, and UI interactions.
+React hooks used across Veyra's frontend for chat and UI interactions.
 
 ## Contents
 
@@ -1956,11 +1950,11 @@ Agent runs have a **2-hour timeout**. If the agent doesn't complete within this 
 
 Sessions and opened project paths are stored in the existing local agent store. Running sessions are excluded from persistence because their processes cannot survive app restart. Composer drafts stay in memory while the workspace is mounted.
 
-## Scheduling and navigation
+## Dispatch and navigation
 
-The shared AI scheduler queues agent runs, and the store serializes starts. A project with a running session does not start a second run. The composer shows queued/model-preparation state and supports cancellation before the runtime starts.
+Agent runs are tracked per project/workspace while they prepare the model and start a Pi session. A second run for the same workspace is ignored, and a project with a running session does not start another run. The composer shows model-preparation state and supports cancellation before the runtime starts.
 
-Switching projects or creating a fresh draft does not stop running work. A selected session restores its project and mode. A fresh session stays empty when project sessions refresh. Queued tasks capture their intended session at dispatch, so subsequent navigation cannot redirect a follow-up or pull the user into another project when work begins.
+Switching projects or creating a fresh draft does not stop running work. A selected session restores its project and mode. A fresh session stays empty when project sessions refresh. A dispatch captures its intended session up front, so subsequent navigation cannot redirect a follow-up or pull the user into another project when work begins.
 
 ## Follow-ups
 
@@ -1973,7 +1967,7 @@ Completed sessions can receive another task. The runtime continues to use epheme
 | Open project | Remember a local folder and start a fresh task draft |
 | New session | Clear the active session selection without deleting history |
 | Run | Create a session or continue the captured selected session |
-| Stop | Cancel queued preparation or abort the current project run |
+| Stop | Cancel model preparation or abort the current project run |
 | Delete | Remove a session after confirmation |
 
 ---
@@ -2032,7 +2026,7 @@ Agents has a dedicated project workspace, entered from the Agents navigation ite
 | Component | Purpose |
 |-----------|---------|
 | `agents-panel.tsx` | Project/session navigation, workspace shell, task starters |
-| `agent-composer.tsx` | Task drafts, mode controls, scheduler state and cancellation |
+| `agent-composer.tsx` | Task drafts, mode controls, run state and cancellation |
 | `agent-output-view.tsx` | Streaming work log and expandable activity |
 | `agent-chat-turn.tsx` | Task and agent response rendering |
 | `agent-inspector.tsx` | Project file browser, text preview and tool activity |
@@ -2563,44 +2557,6 @@ or missing mappings fail closed: no project memory is injected.
 
 ---
 
-# architecture > 02-ai-scheduler
-
-> Source: `docs/architecture/02-ai-scheduler.md`
-
-# AI Job Scheduler
-
-Central scheduler (`src/lib/ai-scheduler.ts`) manages all AI tasks with priority-based queueing.
-
-## Job Types (6 total)
-
-| Type | Priority | Description |
-|------|----------|-------------|
-| `user_chat` | 0 (highest) | User chat requests |
-| `agent_pi` | 1 | Pi CLI agent runs |
-| `auto_name_chat` | 2 | Auto-generate conversation titles |
-| `summarize_chat` | 3 | Conversation summarization |
-| `compress_context` | 3 | Context compression |
-| `maintenance` | 4 (lowest) | Background cleanup |
-
-## Priority Levels
-
-| Level | Category |
-|-------|----------|
-| 0 | User-facing (highest priority) |
-| 1 | Important background tasks |
-| 2 | Standard background tasks |
-| 3 | Low-priority background tasks |
-| 4 | Maintenance (lowest) |
-
-## Behavior
-
-- Jobs are queued and executed in priority order
-- User chat always takes priority
-- Background jobs run when the scheduler is idle
-- Abort support for cancellable jobs
-
----
-
 # architecture > 03-prompt-construction
 
 > Source: `docs/architecture/03-prompt-construction.md`
@@ -2903,7 +2859,6 @@ Cross-cutting patterns, state management, provider system, and backend design.
 ## Contents
 
 - [01-state-management.md](01-state-management.md) — Zustand stores and settings slices
-- [02-ai-scheduler.md](02-ai-scheduler.md) — AI job scheduling and priorities
 - [03-prompt-construction.md](03-prompt-construction.md) — System prompt XML block assembly
 - [04-provider-system.md](04-provider-system.md) — LM Studio and cloud provider adapters
 - [05-tool-system.md](05-tool-system.md) — Tool definitions and execution

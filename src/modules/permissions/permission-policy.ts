@@ -131,8 +131,8 @@ export const NATIVE_TOOLS = [...NATIVE_PROJECT_TOOLS] as const;
 
 export type NativeToolName = (typeof NATIVE_TOOLS)[number];
 
-/** Native tools without a per-chat switch; they follow project attachment. */
-export const ALWAYS_ON_NATIVE_TOOLS: readonly NativeToolName[] = ["read", "edit", "write", "grep", "find", "ls"];
+/** Native project tools grouped under one availability switch in settings. */
+export const PROJECT_FILE_TOOLS: readonly NativeToolName[] = ["read", "edit", "write", "grep", "find", "ls"];
 
 /** Native tools a chat can turn on and off by itself. */
 export const TOGGLEABLE_NATIVE_TOOLS: readonly NativeToolName[] = ["bash"];
@@ -151,7 +151,6 @@ export function isNativeToolEnabled(
   options: { disabled: readonly string[]; chatDisabled: readonly string[] },
 ): boolean {
   if (!(NATIVE_TOOLS as readonly string[]).includes(toolName)) return true;
-  if (!TOGGLEABLE_NATIVE_TOOLS.includes(toolName as NativeToolName)) return true;
   return !options.disabled.includes(toolName) && !options.chatDisabled.includes(toolName);
 }
 

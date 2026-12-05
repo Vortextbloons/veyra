@@ -1,6 +1,6 @@
 # Hooks
 
-React hooks used across Veyra's frontend for chat, scheduling, and UI interactions.
+React hooks used across Veyra's frontend for chat and UI interactions.
 
 ## Contents
 

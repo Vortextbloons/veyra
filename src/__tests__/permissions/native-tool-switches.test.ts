@@ -19,6 +19,7 @@ const { useSettingsStore } = await import("@/stores/settings-store");
 const {
   enabledNativeTools,
   isNativeToolEnabled,
+  PROJECT_FILE_TOOLS,
   TOGGLEABLE_NATIVE_TOOLS,
 } = await import("@/modules/permissions/permission-policy");
 const {
@@ -99,12 +100,15 @@ describe("native tool switches", () => {
     expect(enabledNativeToolsForChat("chat-a")).not.toContain("bash");
   });
 
-  it("never disables the always-on file tools", () => {
-    useSettingsStore.setState({ disabledNativeToolIds: ["read", "edit"] });
-    expect(enabledNativeTools({
-      disabled: useSettingsStore.getState().disabledNativeToolIds,
-      chatDisabled: [],
-    })).toEqual(["read", "bash", "edit", "write", "grep", "find", "ls"]);
+  it("lets a group switch turn all project file tools off", () => {
+    useSettingsStore.getState().setNativeToolsEnabled(PROJECT_FILE_TOOLS, false);
+    expect(enabledNativeToolsForChat("chat-a")).toEqual(["bash"]);
+    expect(isNativeToolEnabledForChat("chat-a", "read")).toBe(false);
+
+    useSettingsStore.getState().setNativeToolsEnabled(PROJECT_FILE_TOOLS, true);
+    expect(enabledNativeToolsForChat("chat-a")).toEqual([
+      "read", "bash", "edit", "write", "grep", "find", "ls",
+    ]);
   });
 
   it("stays unchanged for tools outside the native set", () => {

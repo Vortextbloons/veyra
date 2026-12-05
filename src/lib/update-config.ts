@@ -2,5 +2,4 @@
 export const UPDATE_CONFIG = {
   repository: "Vortextbloons/veyra",
   startupDelayMs: 8_000,
-  downloadAfterAutomaticCheck: true,
 } as const;

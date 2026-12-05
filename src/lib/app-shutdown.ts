@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { aiScheduler } from "@/lib/ai-scheduler";
+import { abortAgentRuns, waitForAgentRunsIdle } from "@/lib/agent-run-control";
 import { flushConversationSave, saveConversationIndex, terminateDecryptWorker, terminateEncryptWorker } from "@/lib/conversation-storage";
 import { unloadAllProviderModels } from "@/lib/providers";
 import { useProviderStore } from "@/stores/provider-store";
@@ -140,7 +140,12 @@ export async function runAppShutdown(): Promise<void> {
   await waitForShutdownUi();
 
   setShutdownStep("preparing");
-  await withTimeout(aiScheduler.shutdown(), "Stop AI jobs");
+  await withTimeout((async () => {
+    abortAgentRuns();
+    const { abortActiveMemoryExtractions } = await import("@/modules/memory/memory-service");
+    abortActiveMemoryExtractions();
+    await waitForAgentRunsIdle();
+  })(), "Stop AI jobs");
 
   setShutdownStep("saving");
   await withTimeout(persistConversations(), "Save conversations");

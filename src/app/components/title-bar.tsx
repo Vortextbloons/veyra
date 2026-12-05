@@ -1,11 +1,5 @@
 import { lazy, Suspense } from "react";
 
-const SchedulerPopover = lazy(() =>
-  import("@/components/scheduler/scheduler-popover").then((module) => ({
-    default: module.SchedulerPopover,
-  })),
-);
-
 const ConnectivityPopover = lazy(() =>
   import("@/components/connectivity/connectivity-popover").then((module) => ({
     default: module.ConnectivityPopover,
@@ -18,9 +12,6 @@ export function TitleBar() {
       <div className="flex flex-1 items-center justify-center gap-2 self-stretch">
         <Suspense fallback={<span className="size-5" aria-hidden="true" />}>
           <ConnectivityPopover />
-        </Suspense>
-        <Suspense fallback={<span className="size-5" aria-hidden="true" />}>
-          <SchedulerPopover />
         </Suspense>
         <span
           data-tauri-drag-region

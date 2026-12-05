@@ -27,7 +27,7 @@ of truth and is persisted as-is.
 
 ## Stop / Cancel
 
-Pressing **Escape** (or the stop button) while `busy` cancels the scheduled job
+Pressing **Escape** (or the stop button) while `busy` cancels the in-flight run
 and calls `agent-store.stopSession`, which aborts the request controller and
 terminates the Pi process. The session is marked `stopped` and its events remain
 readable.

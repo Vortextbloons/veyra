@@ -1,14 +1,15 @@
 # Chat Pipeline
 
 Every chat turn runs on the bundled Pi runtime. Veyra no longer ships an
-in-browser chat orchestrator: the frontend prepares one job, the Rust side owns
-the process, and the transcript is rebuilt from Pi events.
+in-browser chat orchestrator: the frontend dispatches one run, the Rust side
+owns the process, and the transcript is rebuilt from Pi events.
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `src/hooks/use-chat-send.ts` | Builds the `agent_pi` job (prompt, model, reasoning, attachments) |
+| `src/hooks/use-chat-send.ts` | Dispatches the Pi run (prompt, model, reasoning, attachments) |
+| `src/lib/agent-run-control.ts` | Tracks in-flight dispatches for busy state and cancellation |
 | `src/hooks/use-chat-pipeline.ts` | Wires provider/model settings into send and new-chat handlers |
 | `src/modules/agents/agent-store.ts` | Session lifecycle, event log, steering, stop |
 | `src/modules/agents/pi-runtime.ts` | Frontend bridge to the Pi commands (run/stop/steer/check) |
@@ -21,9 +22,9 @@ the process, and the transcript is rebuilt from Pi events.
 
 1. `Composer` calls `handleSend` from `useChatSend`.
 2. `useChatSend` filters attachments, resolves the model's system prompt,
-   reasoning level, and context budget, then enqueues one `agent_pi` job in
-   `aiScheduler` (one job per workspace path).
-3. Inside the job, LM Studio models are loaded first when needed, then
+   reasoning level, and context budget, then starts one tracked agent run
+   (one run per workspace path).
+3. In that run, LM Studio models are loaded first when needed, then
    `agent-store.startSession` composes the prompt (memory + previous transcript
    under one budget), picks the project scope, and dispatches `runPiAgent`.
 4. Pi emits progress; `agent-store` appends `AgentEvent`s to the session.
@@ -33,13 +34,13 @@ the process, and the transcript is rebuilt from Pi events.
    render through their own blocks.
 6. On completion, `pi-conversation-storage` mirrors the session into the
    conversation index and writes the encrypted snapshot, and memory extraction
-   is queued when background jobs are enabled.
+   starts in the background when background jobs are enabled.
 
 ## Stop, Steer, Retry
 
 | Action | Behavior |
 |--------|----------|
-| Stop | `Composer` `onStop` cancels the queued/active job and calls `stopSession`, which aborts the controller and kills the Pi process |
+| Stop | `Composer` `onStop` aborts the in-flight run and calls `stopSession`, which aborts the controller and kills the Pi process |
 | Steer | A running session accepts follow-up text through `steerSession` |
 | Follow-up | Sending while a session is live continues that session (`continueSessionId`) |
 

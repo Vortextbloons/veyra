@@ -1,7 +1,8 @@
 import { useChatStore } from "@/stores/chat-store";
 import { useAgentStore } from "@/modules/agents/agent-store";
 import { useMemoryStore } from "@/modules/memory/memory-store";
-import { aiScheduler } from "@/lib/ai-scheduler";
+import { abortAgentRuns, scopeKey } from "@/lib/agent-run-control";
+import { abortActiveMemoryExtractions } from "@/modules/memory/memory-service";
 import { saveConversationIndex, flushConversationSave } from "@/lib/conversation-storage";
 import { useVaultSessionStore } from "@/modules/projects/vault-session-store";
 import {
@@ -76,25 +77,16 @@ function abortProjectWork(projectId: string): void {
     }
   }
 
-  // Cancel queued and active jobs that reference any of this project's
-  // conversations. `conversationId` is the only project-adjacent field the
-  // scheduler exposes, so both the raw id and the Pi `agent:` scope are tried.
-  const snapshot = aiScheduler.getSchedulerSnapshot();
+  // Abort any chat dispatch and memory extraction that still belongs to this
+  // project so nothing can write into the view after the key is dropped.
   const conversationIds = new Set([
-    `agent:${projectId}`,
     ...projectConversations(projectId).flatMap((conversation) => [
       conversation.id,
       conversation.agentSession?.id ?? "",
     ]).filter(Boolean),
   ]);
-  if (snapshot.activeJob && snapshot.activeJob.conversationId && conversationIds.has(snapshot.activeJob.conversationId)) {
-    aiScheduler.cancelAiJob(snapshot.activeJob.id);
-  }
-  for (const job of snapshot.queuedJobs) {
-    if (job.conversationId && conversationIds.has(job.conversationId)) {
-      aiScheduler.cancelAiJob(job.id);
-    }
-  }
+  abortAgentRuns((scope) => scope.projectId === projectId || conversationIds.has(scopeKey(scope)));
+  abortActiveMemoryExtractions(conversationIds);
 }
 
 async function persistBeforeLock(projectId: string): Promise<void> {

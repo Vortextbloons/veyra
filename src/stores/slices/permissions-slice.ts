@@ -32,6 +32,8 @@ export type PermissionsSliceActions = {
   setPermissionMode: (mode: PermissionMode) => void;
   setProtectedToolIds: (ids: string[]) => void;
   setNativeToolEnabled: (toolId: string, enabled: boolean) => void;
+  /** Turn a group of native tools on or off with one switch. */
+  setNativeToolsEnabled: (toolIds: readonly string[], enabled: boolean) => void;
   setAutoReviewReviewer: (providerId: string, modelId: string) => void;
 };
 
@@ -65,6 +67,12 @@ export const createPermissionsSlice: StateCreator<
     set((state) => ({ disabledNativeToolIds: enabled
       ? state.disabledNativeToolIds.filter((id) => id !== toolId)
       : [...new Set([...state.disabledNativeToolIds, toolId])] })),
+  setNativeToolsEnabled: (toolIds, enabled) =>
+    set((state) => ({
+      disabledNativeToolIds: enabled
+        ? state.disabledNativeToolIds.filter((id) => !toolIds.includes(id))
+        : [...new Set([...state.disabledNativeToolIds, ...toolIds])],
+    })),
   setAutoReviewReviewer: (autoReviewProviderId, autoReviewModelId) =>
     set({
       autoReviewProviderId: autoReviewProviderId.trim(),

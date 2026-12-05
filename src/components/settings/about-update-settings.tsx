@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { open } from "@tauri-apps/plugin-shell";
 import { ArrowUpCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { formatReleaseDate, GITHUB_RELEASES_PAGE } from "@/lib/app-update";
+import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { Toggle } from "@/components/toggle";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useUpdateStore } from "@/stores/update-store";
@@ -139,9 +140,11 @@ export function AboutUpdateSettings() {
               {result.latest.downloadAssetName ? ` · ${result.latest.downloadAssetName}` : ""}
             </p>
             {result.latest.releaseNotes && (
-              <pre className="mt-3 max-h-44 overflow-y-auto whitespace-pre-wrap font-sans text-[12.5px] leading-relaxed text-[var(--color-text-dim)]">
-                {result.latest.releaseNotes}
-              </pre>
+              <div className="mt-3 max-h-44 overflow-y-auto">
+                <MarkdownRenderer className="text-[12.5px] leading-relaxed text-[var(--color-text-dim)]">
+                  {result.latest.releaseNotes}
+                </MarkdownRenderer>
+              </div>
             )}
             {installError && <p className="mt-3 text-[12.5px] text-rose-300">{installError}</p>}
           </div>

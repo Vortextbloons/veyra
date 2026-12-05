@@ -1,4 +1,4 @@
-import { aiScheduler } from "@/lib/ai-scheduler";
+import { waitForAgentRunsIdle } from "@/lib/agent-run-control";
 import { getProviderAdapter } from "@/lib/providers";
 import { runPostChatModelPipeline } from "@/lib/lm-model-session";
 import type { ProviderChatOptions } from "@/lib/providers/types";
@@ -171,8 +171,8 @@ async function requestFacts(input: MemoryTurnInput, signal: AbortSignal): Promis
     onError: () => { failed = true; },
     onComplete: () => {},
   };
-  // Callbacks can fire before provider cleanup finishes. Keep the scheduler's
-  // slot until sendChat settles, including when the request is cancelled.
+  // Callbacks can fire before provider cleanup finishes. Keep the extraction
+  // active until sendChat settles, including when the request is cancelled.
   try {
     await adapter.sendChat(options);
   } catch {
@@ -189,14 +189,22 @@ function turnKey(input: MemoryTurnInput): string {
 }
 
 let generation = 0;
-const pendingJobs = new Map<string, string>();
+type ActiveExtraction = { controller: AbortController; sourceId: string };
+const activeExtractions = new Map<string, ActiveExtraction>();
 const pendingTurns = new Set<string>();
 
 function cancelPendingExtractions(): void {
   generation += 1;
-  for (const jobId of pendingJobs.values()) aiScheduler.cancelAiJob(jobId);
-  pendingJobs.clear();
+  for (const extraction of activeExtractions.values()) extraction.controller.abort();
+  activeExtractions.clear();
   pendingTurns.clear();
+}
+
+/** Abort in-flight extractions, optionally limited to a set of source ids. */
+export function abortActiveMemoryExtractions(sourceIds?: Set<string>): void {
+  for (const extraction of activeExtractions.values()) {
+    if (!sourceIds || sourceIds.has(extraction.sourceId)) extraction.controller.abort();
+  }
 }
 
 useMemoryStore.subscribe((state, previous) => {
@@ -210,19 +218,6 @@ useSettingsStore.subscribe?.((state, previous) => {
   if (previous.backgroundJobsEnabled && !state.backgroundJobsEnabled) cancelPendingExtractions();
 });
 subscribeMemoryDeletion(cancelPendingExtractions);
-
-// A queue entry can be removed by the scheduler UI without ever running its
-// callback. Release its deduplication entry in that case too.
-aiScheduler.subscribeToScheduler?.(() => {
-  const snapshot = aiScheduler.getSchedulerSnapshot();
-  const live = new Set([...snapshot.queuedJobs.map((job) => job.id), snapshot.activeJob?.id]);
-  for (const [key, jobId] of pendingJobs) {
-    if (!live.has(jobId)) {
-      pendingJobs.delete(key);
-      pendingTurns.delete(key);
-    }
-  }
-});
 
 function extractionAllowed(input: MemoryTurnInput): boolean {
   if (!useMemoryStore.getState().enabled || !useSettingsStore.getState().backgroundJobsEnabled) return false;
@@ -261,58 +256,45 @@ export function queueMemoryExtraction(input: MemoryTurnInput): void {
   if (pendingTurns.has(key)) return;
   pendingTurns.add(key);
   const scheduledGeneration = generation;
+  const controller = new AbortController();
+  const signal = controller.signal;
+  activeExtractions.set(key, { controller, sourceId: extractionInput.sourceId });
 
   void (async () => {
     try {
+      // Extraction is background work: let any chat dispatch finish preparing
+      // first, and stop when the user starts a new one.
+      await waitForAgentRunsIdle();
+      if (signal.aborted || scheduledGeneration !== generation) return;
       await useMemoryStore.getState().initialize();
-      if (!await prepareMemorySourceValidation()) return;
-      if (!extractionAllowed(extractionInput) || scheduledGeneration !== generation) return;
+      if (!await prepareMemorySourceValidation() || signal.aborted || scheduledGeneration !== generation) return;
+      if (!extractionAllowed(extractionInput) || signal.aborted || scheduledGeneration !== generation) return;
       if (await hasProcessedMemoryTurn(extractionInput)) return;
-      if (!extractionAllowed(extractionInput) || scheduledGeneration !== generation) return;
+      if (!extractionAllowed(extractionInput) || signal.aborted || scheduledGeneration !== generation) return;
 
-      let jobId = "";
-      jobId = aiScheduler.enqueueAiJob({
-        type: "maintenance",
-        priority: 4,
-        title: "Extract memory facts",
-        description: "Extract short, durable user facts from a completed turn.",
-        model: extractionInput.model,
-        conversationId: extractionInput.sourceType === "chat" ? extractionInput.sourceId : undefined,
-        run: async (signal) => {
-          try {
-            if (!extractionAllowed(extractionInput) || signal.aborted || scheduledGeneration !== generation) return;
-            await runPostChatModelPipeline({
-              chatModel: extractionInput.model,
-              titleModel: extractionInput.model,
-              summaryModel: extractionInput.model,
-              providerId: extractionInput.providerId,
-              willTitle: true,
-              willSummarize: false,
-              signal,
-              runTitle: async () => {
-                const extractedFacts = await requestFacts(extractionInput, signal);
-                if (signal.aborted || scheduledGeneration !== generation || !extractionAllowed(extractionInput)) return;
-                if (extractedFacts === null) throw new Error("Memory extraction returned invalid facts. Try again with a model that supports JSON output.");
-                await commitExtractedMemories(extractionInput, extractedFacts, () =>
-                  !signal.aborted && scheduledGeneration === generation && extractionAllowed(extractionInput),
-                );
-                // Keep user text and extraction output out of scheduler job history.
-              },
-              runSummary: async () => undefined,
-            });
-          } finally {
-            if (pendingJobs.get(key) === jobId) {
-              pendingJobs.delete(key);
-              pendingTurns.delete(key);
-            }
-          }
+      await runPostChatModelPipeline({
+        chatModel: extractionInput.model,
+        titleModel: extractionInput.model,
+        summaryModel: extractionInput.model,
+        providerId: extractionInput.providerId,
+        willTitle: true,
+        willSummarize: false,
+        signal,
+        runTitle: async () => {
+          const extractedFacts = await requestFacts(extractionInput, signal);
+          if (signal.aborted || scheduledGeneration !== generation || !extractionAllowed(extractionInput)) return;
+          if (extractedFacts === null) throw new Error("Memory extraction returned invalid facts. Try again with a model that supports JSON output.");
+          await commitExtractedMemories(extractionInput, extractedFacts, () =>
+            !signal.aborted && scheduledGeneration === generation && extractionAllowed(extractionInput),
+          );
         },
+        runSummary: async () => undefined,
       });
-      pendingJobs.set(key, jobId);
     } catch {
       // Memory is optional and must not interrupt the completed chat turn.
     } finally {
-      if (scheduledGeneration === generation && !pendingJobs.has(key)) pendingTurns.delete(key);
+      if (activeExtractions.get(key)?.controller === controller) activeExtractions.delete(key);
+      if (scheduledGeneration === generation && !activeExtractions.has(key)) pendingTurns.delete(key);
     }
   })();
 }

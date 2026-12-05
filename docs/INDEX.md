@@ -19,7 +19,7 @@ Central chat pipeline and hooks.
 | File | Description |
 |------|-------------|
 | [chat/README.md](chat/README.md) | Chat pipeline, streaming, tools, provider flow |
-| [hooks/README.md](hooks/README.md) | React hooks for chat, scheduling, and UI |
+| [hooks/README.md](hooks/README.md) | React hooks for chat and UI |
 
 ## Features
 
@@ -41,7 +41,7 @@ Cross-cutting patterns, state management, and system design.
 
 | File | Description |
 |------|-------------|
-| [architecture/README.md](architecture/README.md) | State, scheduling, providers, backend |
+| [architecture/README.md](architecture/README.md) | State, providers, backend |
 
 ## Meta
 
