@@ -1,12 +1,12 @@
 /* eslint-disable react-refresh/only-export-components */
 import { defineComponent } from "@openuidev/react-lang";
 import katex from "katex";
-import { Check, Copy } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment } from "react";
 import { z } from "zod/v4";
+import { CodeBlock as SharedCodeBlock } from "@/components/ui/code-block";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { inline } from "./inline";
-import { children, color, cx, fg, webUrl } from "./style";
+import { children, color, cx, fg, isNode, webUrl } from "./style";
 
 const str = (value: unknown) => (value == null ? "" : String(value));
 const HEADING_LEVEL: Record<string, number> = { "3xl": 1, "2xl": 2, xl: 2, lg: 3, md: 3, sm: 4 };
@@ -45,7 +45,6 @@ export const Title = defineComponent({
 
 /** Text, or a run of strings and inline components such as Icon, Badge, Link or Math. */
 const richText = z.union([z.string(), children]);
-const isNode = (value: unknown) => !!value && typeof value === "object" && (value as { type?: unknown }).type === "element";
 
 const TEXT_SIZE: Record<string, string> = {
   xs: "text-[10.5px]",
@@ -296,31 +295,12 @@ export const Code = defineComponent({
 });
 
 function CodeBlock({ code, language }: { code: string; language?: string }) {
-  const [copied, setCopied] = useState(false);
   return (
-    <div className="group relative overflow-hidden rounded-lg border border-white/[0.09] bg-black/40">
-      <div className="flex items-center justify-between border-b border-white/[0.06] px-2.5 py-1">
-        <span className="text-[9.5px] font-medium uppercase tracking-[0.1em] text-[var(--color-text-dim)]">
-          {language || "code"}
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            void navigator.clipboard.writeText(code).then(() => {
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 1400);
-            });
-          }}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[var(--color-text-dim)] transition-colors hover:bg-white/[0.06] hover:text-[var(--color-text)]"
-        >
-          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-          {copied ? "Copied" : "Copy"}
-        </button>
-      </div>
-      <pre className="m-0 overflow-x-auto p-2.5 font-mono text-[11.5px] leading-relaxed text-[var(--color-text)]">
+    <SharedCodeBlock language={language} rawCode={code}>
+      <pre className="m-0 overflow-x-auto font-mono text-[11.5px] leading-relaxed text-[var(--color-text)]">
         <code>{code}</code>
       </pre>
-    </div>
+    </SharedCodeBlock>
   );
 }
 

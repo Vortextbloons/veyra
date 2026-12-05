@@ -7,10 +7,11 @@ const mocks = vi.hoisted(() => ({
   prepareProviderModel: vi.fn(),
 }));
 
-vi.mock("@/lib/lm-studio", () => ({
+vi.mock("@/lib/lm-studio-client", () => ({
   fetchLoadedLmStudioModelInstancesDirect: mocks.fetchLoadedLmStudioModelInstancesDirect,
   loadLmStudioModelDirect: mocks.loadLmStudioModelDirect,
   unloadLmStudioModelDirect: mocks.unloadLmStudioModelDirect,
+  runLmStudioExclusive: (task: () => Promise<unknown>) => task(),
 }));
 
 vi.mock("@/lib/providers", () => ({

@@ -1,6 +1,11 @@
-import type { ChatMessage, ModelInfo } from "@/modules/chat/chat-types";
-import type { LmChatCompleteResult } from "@/lib/lm-studio";
+import type { ChatMessage, ModelInfo, MessagePerformance } from "@/modules/chat/chat-types";
 import type { ReasoningLevel } from "@/lib/reasoning-capabilities";
+
+export type LmChatCompleteResult = {
+  performance: MessagePerformance;
+  responseId?: string;
+  toolCalls?: ProviderToolCall[];
+};
 
 export type ProviderToolCall = {
   id: string;

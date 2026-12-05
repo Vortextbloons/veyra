@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Copy, Download, FileCode2, FileUp, Pencil, Plus, Trash2 } from "lucide-react";
@@ -13,7 +13,6 @@ import {
   SettingsCallout,
   SettingsCard,
   SettingsCheckbox,
-  SettingsHeader,
   SettingsPanel,
   SettingsRows,
   SettingsSectionPane,
@@ -23,6 +22,7 @@ import {
   settingsIconButtonClass,
   settingsPrimaryButtonClass,
 } from "./settings-ui";
+import { useSettingsPageActions } from "./settings-actions-context";
 
 /**
  * The Skill library.
@@ -52,8 +52,7 @@ export function SkillsLibrarySettings({ activeSection = "library" }: { activeSec
 
   const sorted = useMemo(() => [...skills].sort((left, right) => left.name.localeCompare(right.name)), [skills]);
   const activeCount = skills.filter((skill) => skill.enabled).length;
-
-  const run = async (action: () => Promise<unknown>) => {
+  const run = useCallback(async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
     try {
@@ -63,14 +62,31 @@ export function SkillsLibrarySettings({ activeSection = "library" }: { activeSec
     } finally {
       setBusy(false);
     }
-  };
+  }, []);
 
-  const importFolder = () => run(async () => {
+  const importFolder = useCallback(() => run(async () => {
     const path = await open({ directory: true, multiple: false, title: "Select a folder containing SKILL.md" });
     if (!path || Array.isArray(path)) return;
     const snapshot = await invoke<{ skillMd: string; snapshotId: string; files: string[]; directoryName: string }>("snapshot_skill_directory", { sourcePath: path });
     await importSkill({ skillMd: snapshot.skillMd, files: snapshot.files, snapshotId: snapshot.snapshotId, fallbackName: snapshot.directoryName });
-  });
+  }), [importSkill, run]);
+
+  const actions = useMemo(() => (
+    <>
+      <span className="rounded-full border border-[var(--color-border)] px-3 py-1 text-[12px] text-[var(--color-text-dim)]">
+        {activeCount} active {activeCount === 1 ? "Skill" : "Skills"}
+      </span>
+      <button type="button" disabled={busy} onClick={() => void importFolder()} className={settingsButtonClass}>
+        <FileUp className="size-3.5" />
+        Import folder
+      </button>
+      <button type="button" disabled={busy} onClick={() => setEditing("new")} className={settingsPrimaryButtonClass}>
+        <Plus className="size-3.5" />
+        New Skill
+      </button>
+    </>
+  ), [activeCount, busy, importFolder]);
+  useSettingsPageActions(actions);
 
   const importZip = () => run(async () => {
     const path = await open({ multiple: false, title: "Select a Skill ZIP", filters: [{ name: "Skill package", extensions: ["zip"] }] });
@@ -94,25 +110,6 @@ export function SkillsLibrarySettings({ activeSection = "library" }: { activeSec
 
   return (
     <div className="space-y-8">
-      <SettingsHeader
-        description="Reusable Markdown instructions you can apply to a message or pin to a chat. A Skill never runs code; it only tells the AI how to approach the work."
-        actions={
-          <>
-            <span className="rounded-full border border-[var(--color-border)] px-3 py-1 text-[12px] text-[var(--color-text-dim)]">
-              {activeCount} active {activeCount === 1 ? "Skill" : "Skills"}
-            </span>
-            <button type="button" disabled={busy} onClick={() => void importFolder()} className={settingsButtonClass}>
-              <FileUp className="size-3.5" />
-              Import folder
-            </button>
-            <button type="button" disabled={busy} onClick={() => setEditing("new")} className={settingsPrimaryButtonClass}>
-              <Plus className="size-3.5" />
-              New Skill
-            </button>
-          </>
-        }
-      />
-
       {error && (
         <SettingsCallout tone="danger" title="That did not work">
           {error}

@@ -6,7 +6,6 @@
 //! DonSeTch is AGPL-3.0 and Veyra talks to it over MCP.
 
 use serde::Serialize;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +14,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 use super::commands::{simple_hash, TauriSearchResponse, TauriSearchResult};
+use super::fetch_types::USER_AGENT;
+use super::fetch_utils::TtlCache;
 
 const ENGINE_START_TIMEOUT: Duration = Duration::from_secs(25);
 const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(150);
@@ -22,11 +23,10 @@ const SEARCH_DEADLINE_MS: u64 = 9_000;
 const MCP_CALL_TIMEOUT: Duration = Duration::from_secs(11);
 const ENGINE_VERSION_FALLBACK: &str = "unknown";
 const SERP_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
-const SERP_CACHE_MAX_ENTRIES: usize = 128;
 
 type SerpCacheKey = (String, usize, Option<String>);
-static SERP_CACHE: LazyLock<parking_lot::Mutex<HashMap<SerpCacheKey, (TauriSearchResponse, Instant)>>> =
-    LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
+static SERP_CACHE: LazyLock<TtlCache<SerpCacheKey, TauriSearchResponse>> =
+    LazyLock::new(|| TtlCache::new(SERP_CACHE_TTL));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -603,7 +603,7 @@ fn spawn_engine(
 fn wait_for_health(port: u16, child: &parking_lot::Mutex<Option<Child>>) -> Result<(), String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(2))
-        .user_agent("Veyra/0.1")
+        .user_agent(USER_AGENT)
         .build()
         .map_err(|error| format!("Could not create search health client: {error}"))?;
     let url = format!("http://127.0.0.1:{port}/health");
@@ -955,13 +955,8 @@ pub async fn web_search(
         effective_limit,
         mapped_intent.map(str::to_string),
     );
-    {
-        let guard = SERP_CACHE.lock();
-        if let Some((cached, fetched_at)) = guard.get(&cache_key) {
-            if fetched_at.elapsed() <= SERP_CACHE_TTL {
-                return Ok(cached.clone());
-            }
-        }
+    if let Some(cached) = SERP_CACHE.get(&cache_key) {
+        return Ok(cached);
     }
 
     let _url = state.ensure_ready().await?;
@@ -991,12 +986,7 @@ pub async fn web_search(
 
     let response = extract_search_response(query, &value)?;
     if !response.results.is_empty() {
-        let mut guard = SERP_CACHE.lock();
-        guard.retain(|_, (_, fetched_at)| fetched_at.elapsed() <= SERP_CACHE_TTL);
-        if guard.len() >= SERP_CACHE_MAX_ENTRIES {
-            guard.clear();
-        }
-        guard.insert(cache_key, (response.clone(), Instant::now()));
+        SERP_CACHE.insert(cache_key, response.clone());
     }
     Ok(response)
 }

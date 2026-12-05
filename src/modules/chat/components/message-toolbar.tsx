@@ -21,7 +21,7 @@ type MessageToolbarProps = {
   onDelete?: () => void;
 };
 
-function ToolbarButton({
+export function ToolbarButton({
   label,
   onClick,
   disabled,

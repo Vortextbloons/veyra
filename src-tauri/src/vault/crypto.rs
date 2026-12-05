@@ -44,11 +44,11 @@ const T_COST_MAX: u32 = 10;
 const P_COST_MIN: u32 = 1;
 const P_COST_MAX: u32 = 8;
 
-fn b64_encode(bytes: &[u8]) -> String {
+pub(crate) fn b64_encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-fn b64_decode(value: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn b64_decode(value: &str) -> Result<Vec<u8>, String> {
     base64::engine::general_purpose::STANDARD
         .decode(value.trim())
         .map_err(|_| "Vault data is not valid base64.".to_string())

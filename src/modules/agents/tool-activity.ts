@@ -1,6 +1,21 @@
 import type { AgentChatTurnModel } from "@/modules/agents/agent-chat-turns";
+import type { AgentSession } from "@/modules/agents/agent-types";
 import type { McpServerRecord } from "@/modules/extensions/extension-types";
 import { resolveMcpTool } from "@/modules/extensions/mcp-tool-adapter";
+
+export function hasRunningTool(session: Pick<AgentSession, "status" | "events"> | undefined): boolean {
+  if (session?.status !== "running") return false;
+  const finishedCalls = new Set<string>();
+  for (let index = session.events.length - 1; index >= 0; index--) {
+    const event = session.events[index];
+    if (event.type === "status" && (event.title === "Message sent" || event.title === "Session started")) break;
+    if (event.type !== "tool" || !event.toolStatus) continue;
+    const key = event.toolCallId ?? `name:${event.title}`;
+    if (event.toolStatus === "running" && !finishedCalls.has(key)) return true;
+    finishedCalls.add(key);
+  }
+  return false;
+}
 
 function readableToolName(name: string): string {
   const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_.:/-]+/g, " ").trim();

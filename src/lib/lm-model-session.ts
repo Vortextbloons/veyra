@@ -1,10 +1,10 @@
 import {
   fetchLoadedLmStudioModelInstancesDirect,
   loadLmStudioModelDirect,
+  runLmStudioExclusive,
   unloadLmStudioModelDirect,
   type LoadedLmStudioModelInstance,
-} from "@/lib/lm-studio";
-import { runLmStudioExclusive } from "@/lib/lm-studio-session";
+} from "@/lib/lm-studio-client";
 import { useSettingsStore } from "@/stores/settings-store";
 
 let loadedModelId: string | null = null;

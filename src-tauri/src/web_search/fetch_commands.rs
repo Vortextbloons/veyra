@@ -6,19 +6,19 @@ use tokio::time::sleep;
 
 use crate::web_search::fetch_cache;
 use crate::web_search::fetch_documents::{
-    fetch_office_document, handle_epub, handle_pdf, is_epub_url, is_office_url,
+    fetch_office_document, handle_document, is_epub_url, is_office_url, OfficeKind,
 };
 use crate::web_search::fetch_html::extract_text_from_html_body;
 use crate::web_search::fetch_qwen::handle_qwen_ai_blog;
 use crate::web_search::fetch_security::{
     client_for_target, resolve_validated_target, ssrf_check_with_deadline,
 };
-use crate::web_search::fetch_types::{FetchRequest, FetchedPage, MAX_BODY_BYTES};
+use crate::web_search::fetch_types::{FetchFailure, FetchRequest, FetchedPage, MAX_BODY_BYTES};
 use crate::web_search::fetch_utils::{
-    decode_utf8_lossy, detect_document_kind, is_cancelled, is_epub_content_type,
+    backoff, decode_utf8_lossy, detect_document_kind, is_cancelled, is_epub_content_type,
     is_low_quality_extracted_text, is_office_content_type, make_error_page, read_body_capped,
-    run_blocking_extraction, transient_error_page, truncate_at_sentence_boundary, DocumentKind,
-    FetchIoError,
+    retry_after, run_blocking_extraction, transient_error_page, truncate_at_sentence_boundary,
+    DocumentKind, MAX_RETRY_DELAY,
 };
 use crate::web_search::fetch_youtube::handle_youtube;
 
@@ -43,38 +43,25 @@ fn validate_cache_dir(cache_dir: &std::path::Path, app: &tauri::AppHandle) -> Re
     Ok(())
 }
 
-fn fetch_retry_delay(attempt: u32, retry_after: Option<Duration>) -> Duration {
-    retry_after.unwrap_or_else(|| Duration::from_millis(300 * u64::from(attempt.min(3)) + 300))
-}
-
-#[derive(Debug)]
-struct FetchFailure {
-    status: &'static str,
-    reason: String,
-    retryable: bool,
-    retry_after: Option<Duration>,
-}
-
-impl FetchFailure {
-    fn new(status: &'static str, reason: impl Into<String>, retryable: bool) -> Self {
-        Self {
-            status,
-            reason: reason.into(),
-            retryable,
-            retry_after: None,
-        }
+/// Shared guard for the optional extraction bundle. `capability` is the
+/// user-facing feature name used in the error message.
+fn bundle_required(
+    capability: &str,
+    url: &str,
+    max_chars: usize,
+    cache_dir: &std::path::Path,
+    enabled: bool,
+) -> Option<FetchedPage> {
+    if enabled {
+        return None;
     }
-}
-
-impl From<FetchIoError> for FetchFailure {
-    fn from(error: FetchIoError) -> Self {
-        Self {
-            status: error.status,
-            reason: error.reason,
-            retryable: error.status == "network",
-            retry_after: None,
-        }
-    }
+    Some(make_error_page(
+        url,
+        max_chars,
+        "extraction",
+        &format!("Advanced Search Bundle is disabled ({capability} unavailable)"),
+        cache_dir,
+    ))
 }
 
 fn remaining_budget(deadline: Option<Instant>) -> Option<Duration> {
@@ -123,16 +110,7 @@ async fn fetch_following_redirects(
 
         // Resolve and validate before connecting, then pin the connection to
         // the validated IP so a second DNS answer cannot rebind the host.
-        let target = resolve_validated_target(&current, deadline)
-            .await
-            .map_err(|reason| {
-                let status = if reason.contains("budget") || reason.contains("timed out") {
-                    "timeout"
-                } else {
-                    "ssrf_blocked"
-                };
-                FetchFailure::new(status, reason, false)
-            })?;
+        let target = resolve_validated_target(&current, deadline).await?;
         let client = client_for_target(&current, &target);
 
         let mut response = match tokio::time::timeout(
@@ -190,13 +168,8 @@ async fn fetch_following_redirects(
                 ));
             };
             let next = resolve_redirect_target(&current, location)?;
-            if let Err(reason) = ssrf_check_with_deadline(&next, deadline).await {
-                let status = if reason.contains("budget") || reason.contains("timed out") {
-                    "timeout"
-                } else {
-                    "ssrf_blocked"
-                };
-                return Err(FetchFailure::new(status, reason, false));
+            if let Err(error) = ssrf_check_with_deadline(&next, deadline).await {
+                return Err(FetchFailure::new(error.status, error.reason, false));
             }
             current = next;
             continue;
@@ -204,14 +177,8 @@ async fn fetch_following_redirects(
 
         let retryable =
             status.as_u16() == 429 || status.as_u16() == 408 || status.is_server_error();
-        let retry_after = response
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<u64>().ok())
-            .map(Duration::from_secs);
         let mut failure = FetchFailure::new("http", format!("HTTP {}", status.as_u16()), retryable);
-        failure.retry_after = retry_after;
+        failure.retry_after = retry_after(&response);
         return Err(failure);
     }
 
@@ -275,13 +242,14 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         }
     }
 
-    if let Err(reason) = ssrf_check_with_deadline(&parsed, deadline).await {
-        let status = if reason.contains("budget") || reason.contains("timed out") {
-            "timeout"
-        } else {
-            "ssrf_blocked"
-        };
-        return make_error_page(&url, max_chars, status, &reason, &req.cache_dir);
+    if let Err(error) = ssrf_check_with_deadline(&parsed, deadline).await {
+        return make_error_page(
+            &url,
+            max_chars,
+            error.status,
+            &error.reason,
+            &req.cache_dir,
+        );
     }
     if youtube_url {
         if !req.advanced_search_bundle_enabled {
@@ -327,8 +295,10 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                     .map(|remaining| remaining > Duration::from_secs(1))
                     .unwrap_or(true);
                 if failure.retryable && attempt + 1 < req.max_attempts && budget_left {
-                    let delay =
-                        fetch_retry_delay(attempt, failure.retry_after).min(Duration::from_secs(1));
+                    let delay = failure
+                        .retry_after
+                        .unwrap_or_else(|| backoff(attempt))
+                        .min(MAX_RETRY_DELAY);
                     attempt += 1;
                     sleep(delay).await;
                     continue;
@@ -388,40 +358,40 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         move || {
             match detect_document_kind(&body_bytes, hint) {
                 DocumentKind::Pdf => {
-                    if !bundle_enabled {
-                        return make_error_page(
-                            &url,
-                            max_chars,
-                            "extraction",
-                            "Advanced Search Bundle is disabled (PDF extraction unavailable)",
-                            &cache_dir,
-                        );
+                    if let Some(page) = bundle_required(
+                        "PDF extraction",
+                        &url,
+                        max_chars,
+                        &cache_dir,
+                        bundle_enabled,
+                    ) {
+                        return page;
                     }
-                    handle_pdf(&url, &body_bytes, max_chars, &cache_dir)
+                    handle_document(OfficeKind::Pdf, &url, &body_bytes, max_chars, &cache_dir)
                 }
                 DocumentKind::Office => {
-                    if !bundle_enabled {
-                        return make_error_page(
-                            &url,
-                            max_chars,
-                            "extraction",
-                            "Advanced Search Bundle is disabled (Office document extraction unavailable)",
-                            &cache_dir,
-                        );
+                    if let Some(page) = bundle_required(
+                        "Office document extraction",
+                        &url,
+                        max_chars,
+                        &cache_dir,
+                        bundle_enabled,
+                    ) {
+                        return page;
                     }
                     fetch_office_document(&url, &body_bytes, max_chars, &cache_dir)
                 }
                 DocumentKind::Epub => {
-                    if !bundle_enabled {
-                        return make_error_page(
-                            &url,
-                            max_chars,
-                            "extraction",
-                            "Advanced Search Bundle is disabled (EPUB extraction unavailable)",
-                            &cache_dir,
-                        );
+                    if let Some(page) = bundle_required(
+                        "EPUB extraction",
+                        &url,
+                        max_chars,
+                        &cache_dir,
+                        bundle_enabled,
+                    ) {
+                        return page;
                     }
-                    handle_epub(&url, &body_bytes, max_chars, &cache_dir)
+                    handle_document(OfficeKind::Epub, &url, &body_bytes, max_chars, &cache_dir)
                 }
                 DocumentKind::Html => {
                     if is_cancelled(deadline) {
@@ -637,12 +607,9 @@ mod tests {
     }
 
     #[test]
-    fn retry_backoff_stays_short_and_honors_retry_after() {
-        assert!(fetch_retry_delay(0, None) <= Duration::from_millis(400));
-        assert_eq!(
-            fetch_retry_delay(2, Some(Duration::from_secs(7))),
-            Duration::from_secs(7)
-        );
+    fn retry_backoff_stays_short() {
+        assert!(backoff(0) <= Duration::from_millis(400));
+        assert_eq!(backoff(9).min(MAX_RETRY_DELAY), MAX_RETRY_DELAY);
     }
 
     #[test]

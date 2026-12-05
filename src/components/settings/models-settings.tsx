@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useProviderStore } from "@/stores/provider-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import type { ModelSettings } from "@/stores/settings-store";
@@ -12,13 +12,13 @@ import type { ModelInfo } from "@/modules/chat/chat-types";
 import {
   EmptyState,
   SettingsCard,
-  SettingsHeader,
   SettingsPanel,
   SettingsSectionPane,
   StatusPill,
   settingsButtonClass,
   settingsTextareaClass,
 } from "./settings-ui";
+import { useSettingsPageActions } from "./settings-actions-context";
 
 type SamplingKey =
   | "temperature"
@@ -233,27 +233,24 @@ export function ModelsSettings({ activeSection = "local" }: { activeSection?: st
   const localConnected = localProvider?.status === "connected";
   const localStatus = localConnected ? "connected" : isConnecting ? "connecting" : "disconnected";
   const showLocalError = selectedProvider === "lm-studio" && connectionError;
+  const actions = useMemo(() => (
+    <StatusPill
+      tone={isConnected ? "success" : isConnecting ? "warning" : "danger"}
+      size="lg"
+      label={
+        <>
+          {currentProvider?.name ?? "No provider"}
+          <span className="opacity-60">
+            {isConnecting ? "connecting" : isConnected ? "connected" : "disconnected"}
+          </span>
+        </>
+      }
+    />
+  ), [isConnected, isConnecting, currentProvider?.name]);
+  useSettingsPageActions(actions);
 
   return (
     <div className="space-y-8">
-      <SettingsHeader
-        description="Connect a local or cloud provider. Star models from the picker in chat; advanced sampling and token settings live below."
-        actions={
-          <StatusPill
-            tone={isConnected ? "success" : isConnecting ? "warning" : "danger"}
-            size="lg"
-            label={
-              <>
-                {currentProvider?.name ?? "No provider"}
-                <span className="opacity-60">
-                  {isConnecting ? "connecting" : isConnected ? "connected" : "disconnected"}
-                </span>
-              </>
-            }
-          />
-        }
-      />
-
       <SettingsSectionPane id="local" idPrefix="models" active={activeSection === "local"}>
       <SettingsPanel
         title="Local connection"

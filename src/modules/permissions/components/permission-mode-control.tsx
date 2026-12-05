@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useRef, useState } from "react";
 import { ChevronDown, ShieldAlert, ShieldCheck, ShieldHalf } from "lucide-react";
 import { useSettingsStore } from "@/stores/settings-store";
 import { PERMISSION_MODES, type PermissionMode } from "@/stores/slices/permissions-slice";
 import { usePermissionStore } from "@/modules/permissions/permission-store";
 import { permissionModeDescription, permissionModeLabel } from "@/modules/permissions/permission-policy";
-import { placePopoverAbove, POPOVER_GAP } from "./popover-placement";
+import { ComposerPopover } from "@/components/ui/anchored-popover";
 
 const MODE_ICON = {
   ask: ShieldAlert,
@@ -33,56 +32,10 @@ const POPOVER_WIDTH = 300;
  */
 export function PermissionModeControl({ sessionId, disabled = false }: { sessionId: string | null; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
-  // Positioned from measured coordinates in a portal instead of being
-  // absolutely positioned inside the composer, so the popover cannot be clipped
-  // by a narrow panel or overflow the window edge.
-  const [position, setPosition] = useState({ left: 0, bottom: 0, width: POPOVER_WIDTH, maxHeight: 0, ready: false });
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
   const defaultMode = useSettingsStore((state) => state.permissionMode);
   const chatModes = usePermissionStore((state) => state.chatPermissionModes);
   const setChatPermissionMode = usePermissionStore((state) => state.setChatPermissionMode);
-
-  const place = useCallback(() => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const placement = placePopoverAbove(
-      { right: rect.right, top: rect.top },
-      { width: window.innerWidth, height: window.innerHeight },
-      POPOVER_WIDTH,
-      POPOVER_GAP,
-    );
-    setPosition({ ...placement, ready: true });
-  }, []);
-
-  useLayoutEffect(() => {
-    if (open) place();
-  }, [open, place]);
-
-  useEffect(() => {
-    if (!open) return;
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [open, place]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
 
   // Before a chat exists there is nothing to override, so show the default.
   const mode: PermissionMode = sessionId ? chatModes[sessionId] ?? defaultMode : defaultMode;
@@ -120,23 +73,14 @@ export function PermissionModeControl({ sessionId, disabled = false }: { session
         />
       </button>
 
-      {open &&
-        createPortal(
-          <div
-            ref={popoverRef}
-            role="dialog"
-            aria-label="Tool permission mode"
-            style={{
-              position: "fixed",
-              left: position.left,
-              bottom: position.bottom,
-              width: position.width,
-              maxHeight: position.maxHeight,
-            }}
-            className={`z-50 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] shadow-xl shadow-black/40 scrollbar-thin transition-opacity duration-150 ${
-              position.ready ? "opacity-100" : "pointer-events-none opacity-0"
-            }`}
-          >
+      <ComposerPopover
+        triggerRef={triggerRef}
+        open={open}
+        onDismiss={() => setOpen(false)}
+        label="Tool permission mode"
+        width={POPOVER_WIDTH}
+        className="rounded-lg"
+      >
             <div className="px-2.5 py-2 text-[10.5px] font-medium uppercase tracking-wider text-[var(--color-text-dim)]">
               Tool permissions
             </div>
@@ -178,9 +122,7 @@ export function PermissionModeControl({ sessionId, disabled = false }: { session
                   }`
                 : `Send a message to start a chat, then change its mode. Default is ${permissionModeLabel(defaultMode)}.`}
             </p>
-          </div>,
-          document.body,
-        )}
+      </ComposerPopover>
     </>
   );
 }

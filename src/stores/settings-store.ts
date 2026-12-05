@@ -57,52 +57,15 @@ const DEFAULT_STATE: SettingsStoreState = {
 
 // ── Partialize ──────────────────────────────────────────────────────────────
 
-function partializeSettings(state: SettingsStore): SettingsStoreState {
-  return {
-    // Settings is an overlay, never a landing screen. Don't persist it open.
-    activeNav: "chat",
-    settingsSection: "main",
-    recentChatsCollapsed: state.recentChatsCollapsed,
-    favoriteModels: state.favoriteModels,
-    defaultTemperature: state.defaultTemperature,
-    defaultContextLength: state.defaultContextLength,
-    defaultMaxTokens: state.defaultMaxTokens,
-    defaultTopP: state.defaultTopP,
-    defaultRepetitionPenalty: state.defaultRepetitionPenalty,
-    defaultStopSequences: state.defaultStopSequences,
-    defaultReservedOutputTokens: state.defaultReservedOutputTokens,
-    defaultSystemPrompt: state.defaultSystemPrompt,
-    systemPromptReplacesDefault: state.systemPromptReplacesDefault,
-    modelOverrides: state.modelOverrides,
-    reasoningEnabled: state.reasoningEnabled,
-    reasoningLevel: state.reasoningLevel,
-    reasoningLevelByModel: state.reasoningLevelByModel,
-    backgroundJobsEnabled: state.backgroundJobsEnabled,
-    backgroundProviderId: state.backgroundProviderId,
-    backgroundModelId: state.backgroundModelId,
-    defaultWebSearchEnabled: state.defaultWebSearchEnabled,
-    webSearchMaxResults: state.webSearchMaxResults,
-    webSearchContextTokenLimit: state.webSearchContextTokenLimit,
-    webSearchFetchEnabled: state.webSearchFetchEnabled,
-    webSearchFetchCount: state.webSearchFetchCount,
-    webSearchPerPageTimeoutSecs: state.webSearchPerPageTimeoutSecs,
-    webSearchFetchMaxCharsPerSource: state.webSearchFetchMaxCharsPerSource,
-    webSearchSpeedPreset: state.webSearchSpeedPreset,
-    advancedSearchBundleEnabled: state.advancedSearchBundleEnabled,
-    bundleArxivSearch: state.bundleArxivSearch,
-    bundleWikipediaSearch: state.bundleWikipediaSearch,
-    interactiveAnswersEnabled: state.interactiveAnswersEnabled,
-    artifactsEnabled: state.artifactsEnabled,
-    codeExecutionEnabled: state.codeExecutionEnabled,
-    connectivityPreference: state.connectivityPreference,
-    autoCheckUpdatesEnabled: state.autoCheckUpdatesEnabled,
-    dismissedUpdateVersion: state.dismissedUpdateVersion,
-    permissionMode: state.permissionMode,
-    protectedToolIds: state.protectedToolIds,
-    disabledNativeToolIds: state.disabledNativeToolIds,
-    autoReviewProviderId: state.autoReviewProviderId,
-    autoReviewModelId: state.autoReviewModelId,
-  };
+/**
+ * Persist every state field without maintaining an allowlist. The only two
+ * transient fields are navigation: they are forced here (and again in `merge`)
+ * so a settings overlay or deep link never survives a restart. Action
+ * functions in `rest` are dropped by the JSON storage serializer.
+ */
+function partializeSettings(state: SettingsStore): SettingsStore {
+  const { activeNav: _activeNav, settingsSection: _settingsSection, ...rest } = state;
+  return { activeNav: "chat", settingsSection: "main", ...rest };
 }
 
 // ── Hydration ───────────────────────────────────────────────────────────────

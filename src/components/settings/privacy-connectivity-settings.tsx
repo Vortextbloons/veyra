@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Loader2, Minus, Shield, Wifi, WifiOff } from "lucide-react";
 import type { ConnectivityPreference } from "@/lib/connectivity/connectivity-types";
 import { useConnectivity } from "@/lib/connectivity/useConnectivity";
+import { getMemoryMode, type MemoryMode } from "@/lib/settings-derived";
 import { useMemoryStore } from "@/modules/memory/memory-store";
 import { MemorySettings } from "@/modules/memory/components/memory-settings";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -9,7 +10,6 @@ import {
   SettingsCallout,
   SettingsCard,
   SettingsChoiceCards,
-  SettingsHeader,
   SettingsPanel,
   SettingsSectionPane,
   settingsButtonClass,
@@ -55,34 +55,22 @@ const MEMORY_MODES: { id: MemoryMode; label: string; description: string }[] = [
   },
 ];
 
-/**
- * The three memory behaviors, expressed in terms of the two persisted flags.
- * Deriving the mode keeps existing users' choices intact: recall comes from the
- * encrypted memory switch and automatic collection from the background-jobs flag.
- */
-type MemoryMode = "off" | "recall" | "auto";
-
-function getMemoryMode(enabled: boolean, backgroundJobsEnabled: boolean): MemoryMode {
-  if (!enabled) return "off";
-  return backgroundJobsEnabled ? "auto" : "recall";
-}
-
 function formatProbeTime(timestamp: number | null): string {
   if (!timestamp) return "not checked yet";
   return new Date(timestamp).toLocaleTimeString();
 }
 
 export function PrivacyDataSettings({ activeSection = "connectivity" }: { activeSection?: string }) {
-  const [managingMemories, setManagingMemories] = useState(false);
-
-  // Choosing a section tab leaves the saved-facts sub-view.
-  useEffect(() => setManagingMemories(false), [activeSection]);
+  // The saved-facts sub-view belongs to the section that opened it; choosing
+  // another section leaves it without needing an effect to reset local state.
+  const [managingSection, setManagingSection] = useState<string | null>(null);
+  const managingMemories = managingSection === activeSection;
 
   return managingMemories ? (
     <div className="space-y-5">
       <button
         type="button"
-        onClick={() => setManagingMemories(false)}
+        onClick={() => setManagingSection(null)}
         className={`${settingsButtonClass} w-fit`}
       >
         <ArrowLeft className="size-3.5" />
@@ -92,10 +80,9 @@ export function PrivacyDataSettings({ activeSection = "connectivity" }: { active
     </div>
   ) : (
     <div className="space-y-8">
-      <SettingsHeader description="Chat stays local by default. These controls decide when anything leaves your machine and how saved facts are used." />
       <ConnectivityPanel activeSection={activeSection} />
       <SettingsSectionPane id="memory" idPrefix="privacy" active={activeSection === "memory"}>
-        <MemoryBehaviorPanel onManage={() => setManagingMemories(true)} />
+        <MemoryBehaviorPanel onManage={() => setManagingSection(activeSection)} />
       </SettingsSectionPane>
       <SettingsSectionPane id="data" idPrefix="privacy" active={activeSection === "data"}>
         <WhereDataLivesPanel />

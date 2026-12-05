@@ -4,7 +4,6 @@ import {
   SettingRow,
   SettingsCallout,
   SettingsCard,
-  SettingsHeader,
   SettingsPanel,
   SettingsRows,
   SettingsSectionPane,
@@ -24,8 +23,6 @@ export function ChatSettings({ activeSection = "instructions" }: { activeSection
 
   return (
     <div className="space-y-8">
-      <SettingsHeader description="The instructions and behavior a new conversation starts with. Each chat can change these for itself." />
-
       <SettingsSectionPane id="instructions" idPrefix="chat" active={activeSection === "instructions"}>
       <SettingsPanel
         title="Default instructions"

@@ -1,4 +1,5 @@
 use sha2::{Digest, Sha256};
+use std::future::Future;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
@@ -340,136 +341,253 @@ fn validate_mcp_endpoint(endpoint: &str) -> Result<(), String> {
     Ok(())
 }
 
+// ── MCP one-shot commands ───────────────────────────────────────────────────
+
+/// Connect over HTTP, run one operation on the peer, and always close the
+/// session. The operation receives an owned peer clone so each command stays a
+/// thin body and cannot forget cleanup.
+async fn with_http_client<F, Fut, T>(endpoint: &str, operation: F) -> Result<T, String>
+where
+    F: FnOnce(rmcp::Peer<rmcp::RoleClient>) -> Fut,
+    Fut: Future<Output = Result<T, String>>,
+{
+    use rmcp::{ServiceExt, transport::StreamableHttpClientTransport};
+    validate_mcp_endpoint(endpoint)?;
+    let mut client = ()
+        .serve(StreamableHttpClientTransport::from_uri(endpoint.to_string()))
+        .await
+        .map_err(|error| format!("MCP initialization failed: {error}"))?;
+    let result = operation(client.peer().clone()).await;
+    let _ = client.close().await;
+    result
+}
+
+/// Start a stdio server through the SDK's child-process transport. Arguments
+/// are passed as an array to `Command`; Veyra never invokes a shell.
+async fn with_stdio_client<F, Fut, T>(
+    executable: String,
+    arguments: Vec<String>,
+    working_directory: Option<String>,
+    operation: F,
+) -> Result<T, String>
+where
+    F: FnOnce(rmcp::Peer<rmcp::RoleClient>) -> Fut,
+    Fut: Future<Output = Result<T, String>>,
+{
+    use rmcp::{ServiceExt, transport::TokioChildProcess};
+    let mut command = tokio::process::Command::new(&executable);
+    command.args(&arguments);
+    configure_stdio_working_directory(&mut command, working_directory)?;
+    crate::shared::process::hide_console_async(&mut command);
+    let transport = TokioChildProcess::new(command)
+        .map_err(|error| format!("MCP server could not start: {error}"))?;
+    let mut client = ().serve(transport)
+        .await
+        .map_err(|error| format!("MCP initialization failed: {error}"))?;
+    let result = operation(client.peer().clone()).await;
+    let _ = client.close().await;
+    result
+}
+
+/// Working-directory validation lives here so all stdio commands reject a
+/// missing directory in the same way.
+fn configure_stdio_working_directory(
+    command: &mut tokio::process::Command,
+    working_directory: Option<String>,
+) -> Result<(), String> {
+    if let Some(directory) = working_directory.filter(|value| !value.trim().is_empty()) {
+        let path = PathBuf::from(directory);
+        if !path.is_dir() {
+            return Err("MCP working directory does not exist".into());
+        }
+        command.current_dir(path);
+    }
+    Ok(())
+}
+
+/// Shared capability discovery for the HTTP and stdio variants.
+async fn describe(peer: &rmcp::Peer<rmcp::RoleClient>) -> Result<serde_json::Value, String> {
+    let tools = peer
+        .list_tools(Default::default())
+        .await
+        .map_err(|error| format!("MCP tools discovery failed: {error}"))?;
+    let resources = peer.list_resources(Default::default()).await.ok();
+    let prompts = peer.list_prompts(Default::default()).await.ok();
+    let tools = serde_json::to_value(tools)
+        .map_err(|error| error.to_string())?
+        .get("tools")
+        .cloned()
+        .unwrap_or_default();
+    let resources = resources
+        .and_then(|value| serde_json::to_value(value).ok())
+        .and_then(|value| value.get("resources").cloned())
+        .unwrap_or_default();
+    let prompts = prompts
+        .and_then(|value| serde_json::to_value(value).ok())
+        .and_then(|value| value.get("prompts").cloned())
+        .unwrap_or_default();
+    Ok(serde_json::json!({ "tools": tools, "resources": resources, "prompts": prompts }))
+}
+
 /// Performs MCP initialization and capability discovery through the official SDK.
 /// The connection is intentionally one-shot here; persistent sessions are owned by
 /// the host lifecycle state added around configured, enabled servers.
 #[tauri::command]
 pub async fn discover_streamable_http_mcp(endpoint: String) -> Result<serde_json::Value, String> {
-    use rmcp::{ServiceExt, transport::StreamableHttpClientTransport};
-    validate_mcp_endpoint(&endpoint)?;
-    let transport = StreamableHttpClientTransport::from_uri(endpoint);
-    let mut client = ().serve(transport).await.map_err(|error| format!("MCP initialization failed: {error}"))?;
-    let tools = client.peer().list_tools(Default::default()).await.map_err(|error| format!("MCP tools discovery failed: {error}"))?;
-    let resources = client.peer().list_resources(Default::default()).await.ok();
-    let prompts = client.peer().list_prompts(Default::default()).await.ok();
-    let tools = serde_json::to_value(tools).map_err(|error| error.to_string())?.get("tools").cloned().unwrap_or_default();
-    let resources = resources.and_then(|value| serde_json::to_value(value).ok()).and_then(|value| value.get("resources").cloned()).unwrap_or_default();
-    let prompts = prompts.and_then(|value| serde_json::to_value(value).ok()).and_then(|value| value.get("prompts").cloned()).unwrap_or_default();
-    let result = serde_json::json!({ "tools": tools, "resources": resources, "prompts": prompts });
-    let _ = client.close().await;
-    Ok(result)
+    with_http_client(&endpoint, |peer| async move { describe(&peer).await }).await
 }
 
 /// Starts a configured stdio server through the SDK's child-process transport.
-/// Arguments are passed as an array to `Command`; Veyra never invokes a shell.
 #[tauri::command]
-pub async fn discover_stdio_mcp(executable: String, arguments: Vec<String>, working_directory: Option<String>) -> Result<serde_json::Value, String> {
-    use rmcp::{ServiceExt, transport::TokioChildProcess};
-    if executable.trim().is_empty() || executable.contains('\0') { return Err("MCP executable is invalid".into()); }
-    if arguments.len() > 64 || arguments.iter().any(|argument| argument.len() > 8_192 || argument.contains('\0')) { return Err("MCP arguments are invalid".into()); }
-    let mut command = tokio::process::Command::new(&executable);
-    command.args(&arguments);
-    if let Some(directory) = working_directory.filter(|value| !value.trim().is_empty()) {
-        let path = PathBuf::from(directory);
-        if !path.is_dir() { return Err("MCP working directory does not exist".into()); }
-        command.current_dir(path);
+pub async fn discover_stdio_mcp(
+    executable: String,
+    arguments: Vec<String>,
+    working_directory: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if executable.trim().is_empty() || executable.contains('\0') {
+        return Err("MCP executable is invalid".into());
     }
-    crate::shared::process::hide_console_async(&mut command);
-    let transport = TokioChildProcess::new(command).map_err(|error| format!("MCP server could not start: {error}"))?;
-    let mut client = ().serve(transport).await.map_err(|error| format!("MCP initialization failed: {error}"))?;
-    let tools = client.peer().list_tools(Default::default()).await.map_err(|error| format!("MCP tools discovery failed: {error}"))?;
-    let resources = client.peer().list_resources(Default::default()).await.ok();
-    let prompts = client.peer().list_prompts(Default::default()).await.ok();
-    let tools = serde_json::to_value(tools).map_err(|error| error.to_string())?.get("tools").cloned().unwrap_or_default();
-    let resources = resources.and_then(|value| serde_json::to_value(value).ok()).and_then(|value| value.get("resources").cloned()).unwrap_or_default();
-    let prompts = prompts.and_then(|value| serde_json::to_value(value).ok()).and_then(|value| value.get("prompts").cloned()).unwrap_or_default();
-    let result = serde_json::json!({ "tools": tools, "resources": resources, "prompts": prompts });
-    let _ = client.close().await;
-    Ok(result)
+    if arguments.len() > 64
+        || arguments
+            .iter()
+            .any(|argument| argument.len() > 8_192 || argument.contains('\0'))
+    {
+        return Err("MCP arguments are invalid".into());
+    }
+    with_stdio_client(executable, arguments, working_directory, |peer| async move {
+        describe(&peer).await
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn call_streamable_http_mcp(endpoint: String, tool_name: String, arguments: serde_json::Map<String, serde_json::Value>, timeout_ms: Option<u64>) -> Result<serde_json::Value, String> {
-    use rmcp::{ServiceExt, transport::StreamableHttpClientTransport, model::CallToolRequestParams};
-    validate_mcp_endpoint(&endpoint)?;
-    if tool_name.trim().is_empty() || tool_name.len() > 256 { return Err("MCP tool name is invalid".into()); }
-    let transport = StreamableHttpClientTransport::from_uri(endpoint);
-    let mut client = ().serve(transport).await.map_err(|error| format!("MCP initialization failed: {error}"))?;
-    let request = CallToolRequestParams::new(tool_name).with_arguments(arguments);
+pub async fn call_streamable_http_mcp(
+    endpoint: String,
+    tool_name: String,
+    arguments: serde_json::Map<String, serde_json::Value>,
+    timeout_ms: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    use rmcp::model::CallToolRequestParams;
+    if tool_name.trim().is_empty() || tool_name.len() > 256 {
+        return Err("MCP tool name is invalid".into());
+    }
     let timeout = std::time::Duration::from_millis(timeout_ms.unwrap_or(30_000).clamp(1_000, 120_000));
-    let result = tokio::time::timeout(timeout, client.peer().call_tool(request)).await.map_err(|_| "MCP tool call timed out".to_string())?.map_err(|error| format!("MCP tool call failed: {error}"))?;
-    let value = serde_json::to_value(result).map_err(|error| error.to_string())?;
-    let _ = client.close().await;
-    Ok(value)
+    with_http_client(&endpoint, |peer| async move {
+        let request = CallToolRequestParams::new(tool_name).with_arguments(arguments);
+        let result = tokio::time::timeout(timeout, peer.call_tool(request))
+            .await
+            .map_err(|_| "MCP tool call timed out".to_string())?
+            .map_err(|error| format!("MCP tool call failed: {error}"))?;
+        serde_json::to_value(result).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn read_streamable_http_mcp_resource(endpoint: String, uri: String) -> Result<serde_json::Value, String> {
-    use rmcp::{ServiceExt, transport::StreamableHttpClientTransport, model::ReadResourceRequestParams};
-    validate_mcp_endpoint(&endpoint)?;
-    if uri.trim().is_empty() || uri.len() > 8_192 { return Err("MCP resource URI is invalid".into()); }
-    let transport = StreamableHttpClientTransport::from_uri(endpoint);
-    let mut client = ().serve(transport).await.map_err(|error| format!("MCP initialization failed: {error}"))?;
-    let result = client.peer().read_resource(ReadResourceRequestParams::new(uri)).await.map_err(|error| format!("MCP resource read failed: {error}"))?;
-    let value = serde_json::to_value(result).map_err(|error| error.to_string())?;
-    let _ = client.close().await;
-    Ok(value)
+pub async fn read_streamable_http_mcp_resource(
+    endpoint: String,
+    uri: String,
+) -> Result<serde_json::Value, String> {
+    use rmcp::model::ReadResourceRequestParams;
+    if uri.trim().is_empty() || uri.len() > 8_192 {
+        return Err("MCP resource URI is invalid".into());
+    }
+    with_http_client(&endpoint, |peer| async move {
+        let result = peer
+            .read_resource(ReadResourceRequestParams::new(uri))
+            .await
+            .map_err(|error| format!("MCP resource read failed: {error}"))?;
+        serde_json::to_value(result).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn get_streamable_http_mcp_prompt(endpoint: String, name: String, arguments: serde_json::Map<String, serde_json::Value>) -> Result<serde_json::Value, String> {
-    use rmcp::{ServiceExt, transport::StreamableHttpClientTransport, model::GetPromptRequestParams};
-    validate_mcp_endpoint(&endpoint)?;
-    if name.trim().is_empty() || name.len() > 256 { return Err("MCP prompt name is invalid".into()); }
-    let transport = StreamableHttpClientTransport::from_uri(endpoint);
-    let mut client = ().serve(transport).await.map_err(|error| format!("MCP initialization failed: {error}"))?;
-    let result = client.peer().get_prompt(GetPromptRequestParams::new(name).with_arguments(arguments)).await.map_err(|error| format!("MCP prompt retrieval failed: {error}"))?;
-    let value = serde_json::to_value(result).map_err(|error| error.to_string())?;
-    let _ = client.close().await;
-    Ok(value)
+pub async fn get_streamable_http_mcp_prompt(
+    endpoint: String,
+    name: String,
+    arguments: serde_json::Map<String, serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    use rmcp::model::GetPromptRequestParams;
+    if name.trim().is_empty() || name.len() > 256 {
+        return Err("MCP prompt name is invalid".into());
+    }
+    with_http_client(&endpoint, |peer| async move {
+        let result = peer
+            .get_prompt(GetPromptRequestParams::new(name).with_arguments(arguments))
+            .await
+            .map_err(|error| format!("MCP prompt retrieval failed: {error}"))?;
+        serde_json::to_value(result).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn read_stdio_mcp_resource(executable: String, arguments: Vec<String>, working_directory: Option<String>, uri: String) -> Result<serde_json::Value, String> {
-    use rmcp::{ServiceExt, transport::TokioChildProcess, model::ReadResourceRequestParams};
-    if executable.trim().is_empty() || uri.trim().is_empty() { return Err("MCP resource configuration is invalid".into()); }
-    let mut command = tokio::process::Command::new(executable); command.args(arguments);
-    if let Some(directory) = working_directory.filter(|value| !value.trim().is_empty()) { command.current_dir(directory); }
-    crate::shared::process::hide_console_async(&mut command);
-    let transport = TokioChildProcess::new(command).map_err(|error| format!("MCP server could not start: {error}"))?;
-    let mut client = ().serve(transport).await.map_err(|error| format!("MCP initialization failed: {error}"))?;
-    let result = client.peer().read_resource(ReadResourceRequestParams::new(uri)).await.map_err(|error| format!("MCP resource read failed: {error}"))?;
-    let value = serde_json::to_value(result).map_err(|error| error.to_string())?; let _ = client.close().await; Ok(value)
+pub async fn read_stdio_mcp_resource(
+    executable: String,
+    arguments: Vec<String>,
+    working_directory: Option<String>,
+    uri: String,
+) -> Result<serde_json::Value, String> {
+    use rmcp::model::ReadResourceRequestParams;
+    if executable.trim().is_empty() || uri.trim().is_empty() {
+        return Err("MCP resource configuration is invalid".into());
+    }
+    with_stdio_client(executable, arguments, working_directory, |peer| async move {
+        let result = peer
+            .read_resource(ReadResourceRequestParams::new(uri))
+            .await
+            .map_err(|error| format!("MCP resource read failed: {error}"))?;
+        serde_json::to_value(result).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn get_stdio_mcp_prompt(executable: String, arguments: Vec<String>, working_directory: Option<String>, name: String, prompt_arguments: serde_json::Map<String, serde_json::Value>) -> Result<serde_json::Value, String> {
-    use rmcp::{ServiceExt, transport::TokioChildProcess, model::GetPromptRequestParams};
-    if executable.trim().is_empty() || name.trim().is_empty() { return Err("MCP prompt configuration is invalid".into()); }
-    let mut command = tokio::process::Command::new(executable); command.args(arguments);
-    if let Some(directory) = working_directory.filter(|value| !value.trim().is_empty()) { command.current_dir(directory); }
-    crate::shared::process::hide_console_async(&mut command);
-    let transport = TokioChildProcess::new(command).map_err(|error| format!("MCP server could not start: {error}"))?;
-    let mut client = ().serve(transport).await.map_err(|error| format!("MCP initialization failed: {error}"))?;
-    let result = client.peer().get_prompt(GetPromptRequestParams::new(name).with_arguments(prompt_arguments)).await.map_err(|error| format!("MCP prompt retrieval failed: {error}"))?;
-    let value = serde_json::to_value(result).map_err(|error| error.to_string())?; let _ = client.close().await; Ok(value)
+pub async fn get_stdio_mcp_prompt(
+    executable: String,
+    arguments: Vec<String>,
+    working_directory: Option<String>,
+    name: String,
+    prompt_arguments: serde_json::Map<String, serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    use rmcp::model::GetPromptRequestParams;
+    if executable.trim().is_empty() || name.trim().is_empty() {
+        return Err("MCP prompt configuration is invalid".into());
+    }
+    with_stdio_client(executable, arguments, working_directory, |peer| async move {
+        let result = peer
+            .get_prompt(GetPromptRequestParams::new(name).with_arguments(prompt_arguments))
+            .await
+            .map_err(|error| format!("MCP prompt retrieval failed: {error}"))?;
+        serde_json::to_value(result).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn call_stdio_mcp(executable: String, arguments: Vec<String>, working_directory: Option<String>, tool_name: String, tool_arguments: serde_json::Map<String, serde_json::Value>, timeout_ms: Option<u64>) -> Result<serde_json::Value, String> {
-    use rmcp::{ServiceExt, transport::TokioChildProcess, model::CallToolRequestParams};
-    if executable.trim().is_empty() || executable.contains('\0') || tool_name.trim().is_empty() { return Err("MCP call configuration is invalid".into()); }
-    let mut command = tokio::process::Command::new(&executable);
-    command.args(&arguments);
-    if let Some(directory) = working_directory.filter(|value| !value.trim().is_empty()) { command.current_dir(PathBuf::from(directory)); }
-    crate::shared::process::hide_console_async(&mut command);
-    let transport = TokioChildProcess::new(command).map_err(|error| format!("MCP server could not start: {error}"))?;
-    let mut client = ().serve(transport).await.map_err(|error| format!("MCP initialization failed: {error}"))?;
+pub async fn call_stdio_mcp(
+    executable: String,
+    arguments: Vec<String>,
+    working_directory: Option<String>,
+    tool_name: String,
+    tool_arguments: serde_json::Map<String, serde_json::Value>,
+    timeout_ms: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    use rmcp::model::CallToolRequestParams;
+    if executable.trim().is_empty() || executable.contains('\0') || tool_name.trim().is_empty() {
+        return Err("MCP call configuration is invalid".into());
+    }
     let timeout = std::time::Duration::from_millis(timeout_ms.unwrap_or(30_000).clamp(1_000, 120_000));
-    let result = tokio::time::timeout(timeout, client.peer().call_tool(CallToolRequestParams::new(tool_name).with_arguments(tool_arguments))).await.map_err(|_| "MCP tool call timed out".to_string())?.map_err(|error| format!("MCP tool call failed: {error}"))?;
-    let value = serde_json::to_value(result).map_err(|error| error.to_string())?;
-    let _ = client.close().await;
-    Ok(value)
+    with_stdio_client(executable, arguments, working_directory, |peer| async move {
+        let request = CallToolRequestParams::new(tool_name).with_arguments(tool_arguments);
+        let result = tokio::time::timeout(timeout, peer.call_tool(request))
+            .await
+            .map_err(|_| "MCP tool call timed out".to_string())?
+            .map_err(|error| format!("MCP tool call failed: {error}"))?;
+        serde_json::to_value(result).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[cfg(test)]

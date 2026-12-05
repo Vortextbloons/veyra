@@ -102,7 +102,10 @@ export function artifactDownloadName(artifact: Artifact): string {
   return extension === "Dockerfile" ? extension : `${slug}.${extension}`;
 }
 
-export function formatArtifactSize(byteLength: number): string {
-  if (byteLength < 1024) return `${byteLength} B`;
-  return `${(byteLength / 1024).toFixed(1)} KB`;
+/** Escapes model-written artifact text before it is embedded in a print document. */
+export function escapeHtml(value: string): string {
+  const entities: Record<string, string> = {
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  };
+  return value.replace(/[&<>"']/g, (character) => entities[character] ?? character);
 }

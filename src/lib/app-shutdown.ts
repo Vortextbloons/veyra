@@ -6,7 +6,7 @@ import { unloadAllProviderModels } from "@/lib/providers";
 import { useProviderStore } from "@/stores/provider-store";
 import { invokeStopSearchEngine } from "@/modules/web-search/tauri-commands";
 import { useChatStore } from "@/stores/chat-store";
-import { lockAllProjectsAndConceal } from "@/modules/projects/locked-project-controller";
+import { lockAllProjectsAndConceal, type LockReason } from "@/modules/projects/locked-project-controller";
 import { flushPiConversations } from "@/modules/agents/pi-conversation-storage";
 
 const SHUTDOWN_STEP_TIMEOUT_MS = 6000;
@@ -122,10 +122,25 @@ async function withTimeout(promise: Promise<void>, label: string): Promise<void>
   }
 }
 
-async function persistConversations(): Promise<void> {
+/**
+ * Stop project work and commit the final shared snapshot before the process
+ * exits or restarts. Quit and update-restart share this exact teardown order;
+ * `onSavePhase` lets the quit UI switch its label between the two phases.
+ */
+export async function flushBeforeExit(
+  reason: LockReason,
+  onSavePhase?: () => void,
+): Promise<void> {
+  abortAgentRuns();
+  const { abortActiveMemoryExtractions } = await import("@/modules/memory/memory-service");
+  abortActiveMemoryExtractions();
+  await waitForAgentRunsIdle();
+
+  onSavePhase?.();
+
   // Flush the Pi session log into the conversation index before snapshotting it.
   flushPiConversations();
-  await lockAllProjectsAndConceal("quit");
+  await lockAllProjectsAndConceal(reason);
   const { conversations } = useChatStore.getState();
   void saveConversationIndex(conversations);
   await flushConversationSave();
@@ -140,15 +155,10 @@ export async function runAppShutdown(): Promise<void> {
   await waitForShutdownUi();
 
   setShutdownStep("preparing");
-  await withTimeout((async () => {
-    abortAgentRuns();
-    const { abortActiveMemoryExtractions } = await import("@/modules/memory/memory-service");
-    abortActiveMemoryExtractions();
-    await waitForAgentRunsIdle();
-  })(), "Stop AI jobs");
-
-  setShutdownStep("saving");
-  await withTimeout(persistConversations(), "Save conversations");
+  await withTimeout(
+    flushBeforeExit("quit", () => setShutdownStep("saving")),
+    "Stop AI jobs and save conversations",
+  );
   terminateDecryptWorker();
   terminateEncryptWorker();
 

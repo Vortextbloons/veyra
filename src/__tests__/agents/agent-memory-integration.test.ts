@@ -44,6 +44,7 @@ vi.mock("@/modules/memory/memory-service", () => ({
 }));
 
 import { useAgentStore } from "@/modules/agents/agent-store";
+import { buildAgentChatTurns } from "@/modules/agents/agent-chat-turns";
 import { useProjectStore } from "@/modules/projects/project-store";
 
 const realHydrateProjects = useProjectStore.getState().hydrateProjects;
@@ -171,16 +172,25 @@ describe("agent memory integration", () => {
         emitDelta("text_delta");
         vi.advanceTimersByTime(2000);
         emitUsage(80);
+        vi.advanceTimersByTime(5000);
+        emit({ type: "turn_start" });
+        vi.advanceTimersByTime(500);
+        emitDelta("text_delta");
+        // The provider delivered the whole short reply and usage together.
+        emitUsage(15);
         return { stdout: "", stderr: "", exitCode: 0 };
       });
       await useAgentStore.getState().startSession({
         projectPath: "", model: "test-model", prompt: "Measure generation",
       });
-      expect(useAgentStore.getState().sessions[0].contextUsage).toMatchObject({
-        output: 80,
+      const session = useAgentStore.getState().sessions[0];
+      expect(session.contextUsage).toMatchObject({
+        output: 15,
         firstTokenMs: 300,
-        decodeTokensPerSecond: 60,
+        decodeTokensPerSecond: 195 / 3.5,
       });
+      expect(buildAgentChatTurns(session.events).filter((turn) => turn.role === "assistant")
+        .map((turn) => turn.averageTokensPerSecond)).toEqual([100, 40, 30]);
     } finally {
       vi.useRealTimers();
     }

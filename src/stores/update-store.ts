@@ -97,20 +97,9 @@ export const useUpdateStore = create<UpdateStore>((set, get) => ({
     }
     set({ installing: true, installError: null });
     try {
-      // Stop streaming before capturing the final conversation snapshot.
-      const { abortAgentRuns, waitForAgentRunsIdle } = await import("@/lib/agent-run-control");
-      const { abortActiveMemoryExtractions } = await import("@/modules/memory/memory-service");
-      abortAgentRuns();
-      abortActiveMemoryExtractions();
-      await waitForAgentRunsIdle();
-      const { flushPiConversations } = await import("@/modules/agents/pi-conversation-storage");
-      const { useChatStore } = await import("@/stores/chat-store");
-      const { saveConversationIndex, flushConversationSave } = await import("@/lib/conversation-storage");
-      const { lockAllProjectsAndConceal } = await import("@/modules/projects/locked-project-controller");
-      flushPiConversations();
-      await lockAllProjectsAndConceal("restart");
-      await saveConversationIndex(useChatStore.getState().conversations);
-      await flushConversationSave();
+      // Stop streaming and capture the final snapshot before installing.
+      const { flushBeforeExit } = await import("@/lib/app-shutdown");
+      await flushBeforeExit("restart");
       await installAppUpdate();
     } catch (error) {
       set({ installing: false, installError: error instanceof Error ? error.message : String(error) });

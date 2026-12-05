@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import {
   ChevronDown,
@@ -18,9 +18,11 @@ import { HighlightedCode } from "@/components/ui/highlighted-code";
 import {
   artifactDownloadName,
   artifactByteLength,
-  formatArtifactSize,
+  escapeHtml,
   type Artifact,
 } from "@/modules/chat/artifact";
+import { formatFileSize } from "@/lib/message-attachments";
+import { ToolbarButton } from "@/modules/chat/components/message-toolbar";
 import { useChatStore } from "@/stores/chat-store";
 import type { HtmlPreview } from "@/modules/chat/html-preview";
 
@@ -82,7 +84,7 @@ export function ArtifactBlock({ artifact, messageId, onDocumentSave }: ArtifactB
 
   const saveDocument = () => {
     const saved = onDocumentSave ? onDocumentSave(titleDraft, contentDraft) : useChatStore.getState().updateAssistantDocument(messageId, titleDraft, contentDraft);
-    setStatus(saved ? "Document saved" : "The document could not be saved. Check its title and 5 MB size limit.");
+    setStatus(saved ? "Document saved" : "The document could not be saved. Check its title and content.");
     if (saved) setEditing(false);
   };
 
@@ -195,29 +197,29 @@ function ArtifactPanel({
         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--color-accent)]/15 text-[var(--color-focus)]">{icon}</span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-semibold text-white">{artifact.title}</div>
-          <div className="mt-0.5 text-[10px] text-[var(--color-text-dim)]">{typeLabel} <span className="px-1">·</span> {formatArtifactSize(artifactByteLength(artifact.content))}</div>
+          <div className="mt-0.5 text-[10px] text-[var(--color-text-dim)]">{typeLabel} <span className="px-1">·</span> {formatFileSize(artifactByteLength(artifact.content))}</div>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           {artifact.format === "html" && (
-            <button type="button" onClick={onSource} className={actionClass} title={source ? "Show preview" : "Show source"} aria-label={source ? "Show HTML preview" : "Show HTML source"}>
-              <span className="px-1 text-[10px] font-medium">{source ? "Preview" : "Source"}</span>
-            </button>
+            <ToolbarButton label={source ? "Show HTML preview" : "Show HTML source"} onClick={onSource}>
+              <span className="text-[10px] font-medium">{source ? "Preview" : "Source"}</span>
+            </ToolbarButton>
           )}
           {artifact.format === "document" && !editing && (
-            <IconButton label="Edit document" onClick={onEdit}><Pencil className="size-3.5" /></IconButton>
+            <ToolbarButton label="Edit document" onClick={onEdit}><Pencil className="size-3.5" /></ToolbarButton>
           )}
           {editing ? (
             <>
-              <IconButton label="Save document" onClick={onSave}><Save className="size-3.5" /></IconButton>
-              <IconButton label="Cancel document edits" onClick={onCancelEdit}><X className="size-3.5" /></IconButton>
+              <ToolbarButton label="Save document" onClick={onSave}><Save className="size-3.5" /></ToolbarButton>
+              <ToolbarButton label="Cancel document edits" onClick={onCancelEdit}><X className="size-3.5" /></ToolbarButton>
             </>
           ) : (
             <>
-              <IconButton label="Copy artifact source" onClick={onCopy}><Clipboard className="size-3.5" /></IconButton>
-              <IconButton label="Download artifact" onClick={onDownload}><Download className="size-3.5" /></IconButton>
-              {artifact.format === "html" && <IconButton label="Print artifact" onClick={onPrint}><Printer className="size-3.5" /></IconButton>}
-              <IconButton label={fullScreen ? "Close full-screen view" : "Open full-screen view"} onClick={onFullScreen}>{fullScreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</IconButton>
-              {!fullScreen && <IconButton label={expanded ? "Collapse artifact" : "Expand artifact"} onClick={onCollapse}><ChevronDown className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} /></IconButton>}
+              <ToolbarButton label="Copy artifact source" onClick={onCopy}><Clipboard className="size-3.5" /></ToolbarButton>
+              <ToolbarButton label="Download artifact" onClick={onDownload}><Download className="size-3.5" /></ToolbarButton>
+              {artifact.format === "html" && <ToolbarButton label="Print artifact" onClick={onPrint}><Printer className="size-3.5" /></ToolbarButton>}
+              <ToolbarButton label={fullScreen ? "Close full-screen view" : "Open full-screen view"} onClick={onFullScreen}>{fullScreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</ToolbarButton>
+              {!fullScreen && <ToolbarButton label={expanded ? "Collapse artifact" : "Expand artifact"} onClick={onCollapse}><ChevronDown className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} /></ToolbarButton>}
             </>
           )}
         </div>
@@ -253,12 +255,6 @@ function ArtifactPanel({
       )}
     </section>
   );
-}
-
-const actionClass = "inline-flex h-7 items-center rounded-md border border-white/10 px-1.5 text-[var(--color-text-dim)] transition-colors hover:border-white/20 hover:bg-white/[0.06] hover:text-white";
-
-function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
-  return <button type="button" aria-label={label} title={label} onClick={onClick} className={`${actionClass} justify-center px-2`}>{children}</button>;
 }
 
 const INLINE_PREVIEW_THEME = `<meta name="viewport" content="width=device-width, initial-scale=1">
@@ -377,7 +373,3 @@ function createPrintDocument(artifact: Artifact): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; sandbox"><title>${escapeHtml(artifact.title)}</title>${printStyles}</head><body>${safeHtml}</body></html>`;
 }
 
-function escapeHtml(value: string): string {
-  const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-  return value.replace(/[&<>"']/g, (character) => entities[character] ?? character);
-}

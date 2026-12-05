@@ -1,9 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { buildAgentChatTurns, type AgentChatTurnModel } from "@/modules/agents/agent-chat-turns";
 import type { AgentEvent } from "@/modules/agents/agent-types";
-import { describeToolCall, describeToolGroup } from "@/modules/agents/tool-activity";
+import { describeToolCall, describeToolGroup, hasRunningTool } from "@/modules/agents/tool-activity";
 import { mcpProviderToolName } from "@/modules/extensions/mcp-tool-adapter";
 import type { McpServerRecord } from "@/modules/extensions/extension-types";
+
+it("reports tool activity only while the current run has unfinished calls", () => {
+  const previous: AgentEvent = { id: "old", at: 0, type: "tool", title: "read", toolStatus: "running" };
+  const dispatch: AgentEvent = { id: "dispatch", at: 1, type: "status", title: "Message sent" };
+  const first: AgentEvent = { id: "first", at: 2, type: "tool", title: "read", toolCallId: "a", toolStatus: "running" };
+  const second: AgentEvent = { ...first, id: "second", toolCallId: "b" };
+  const steer: AgentEvent = { id: "steer", at: 3, type: "status", title: "Prompt" };
+  const events = [previous, dispatch];
+  expect(hasRunningTool({ status: "running", events })).toBe(false);
+  events.push(first, second, steer, { ...second, id: "completed", toolStatus: "completed" });
+  expect(hasRunningTool({ status: "running", events })).toBe(true);
+  expect(hasRunningTool({ status: "stopped", events })).toBe(false);
+  events.push({ ...first, id: "failed", toolStatus: "failed" });
+  expect(hasRunningTool({ status: "running", events })).toBe(false);
+});
 
 describe("tool activity labels", () => {
   it("shows the MCP operation and configured server name", () => {

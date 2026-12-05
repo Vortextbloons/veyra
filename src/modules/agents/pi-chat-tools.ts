@@ -121,14 +121,17 @@ export function createPiChatTools(options: {
   // Captured once per request: the model sees the catalogue it can actually load.
   const skills = loadableSkills(projectId);
   const skillsBySlug = new Map(skills.map((skill) => [skill.slug, skill]));
-  const tools = (() => {
+  const toolsNow = () => {
     const state = useExtensionsStore.getState();
     const servers = state.mcpServers.filter((server) => !server.projectIds.length || Boolean(projectId && server.projectIds.includes(projectId)));
     const useSkillTool = buildUseSkillTool(skills);
     return [...buildProviderTools({ webSearchEnabled: options.webSearchEnabled && useConnectivityStore.getState().effectiveConnectivity === "online", codeExecutionEnabled: useSettingsStore.getState().codeExecutionEnabled, enhancedMode: true, interactiveAnswersEnabled: useSettingsStore.getState().interactiveAnswersEnabled, artifactsEnabled: useSettingsStore.getState().artifactsEnabled }).filter((tool) => tool.function.name !== "scratchpad_write"),
       ...(useSkillTool ? [useSkillTool] : []),
       ...buildMcpProviderTools(servers, projectId, state.featureFlags, state.chatDisabledMcpServerIds[scopeId], state.chatEnabledMcpServerIds[scopeId])];
-  })();
+  };
+  // The catalogue advertised to the model is fixed for this request, but
+  // enablement is re-checked per call so live toggles apply immediately.
+  const tools = toolsNow();
   return { tools, async handle(request: Record<string, unknown>): Promise<string | undefined> {
     if (signal.aborted) return undefined;
 
@@ -143,7 +146,7 @@ export function createPiChatTools(options: {
     }
     try {
       const call = JSON.parse(String(request.placeholder)) as ProviderToolCall;
-      if (!tools.some((tool) => tool.function.name === call.name)) throw new Error("This tool is no longer enabled.");
+      if (!toolsNow().some((tool) => tool.function.name === call.name)) throw new Error("This tool is no longer enabled.");
       if (!call.arguments || typeof call.arguments !== "object") throw new Error("Invalid tool arguments");
       // Enablement above stays authoritative: Full access in the permission
       // gate never turns on a tool the user disabled.

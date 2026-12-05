@@ -13,6 +13,7 @@ export type AgentChatTurnModel = {
   /** When the tool started, for the timestamp on compact activity rows. */
   at?: number;
   animate?: boolean;
+  averageTokensPerSecond?: number;
   /** Provider-qualified model id (e.g. "lmstudio/qwen2.5-7b"). */
   model?: string;
   attachments?: AgentEvent["attachments"];
@@ -55,12 +56,12 @@ function projectAgentChatTurns(
 
   for (const evt of events) {
     if (evt.htmlPreview) {
-      turns.push({ id: evt.id, role: "assistant", content: "", htmlPreview: evt.htmlPreview, model });
+      turns.push({ id: evt.id, role: "assistant", content: "", htmlPreview: evt.htmlPreview, model, averageTokensPerSecond: evt.averageTokensPerSecond });
       previousEventType = evt.type;
       continue;
     }
     if (evt.artifact || evt.interactiveAnswer) {
-      turns.push({ id: evt.id, role: "assistant", content: evt.detail ?? "", artifact: evt.artifact, interactiveAnswer: evt.interactiveAnswer, model });
+      turns.push({ id: evt.id, role: "assistant", content: evt.detail ?? "", artifact: evt.artifact, interactiveAnswer: evt.interactiveAnswer, model, averageTokensPerSecond: evt.averageTokensPerSecond });
       previousEventType = evt.type;
       continue;
     }
@@ -83,6 +84,7 @@ function projectAgentChatTurns(
           ...last,
           content: previousEventType === "output" ? [last.content, content].filter(Boolean).join("\n\n") : content,
           animate: last.animate || shouldAnimateAgentText(evt),
+          averageTokensPerSecond: evt.averageTokensPerSecond ?? last.averageTokensPerSecond,
         };
       } else {
         turns.push({
@@ -90,8 +92,18 @@ function projectAgentChatTurns(
           role: "assistant",
           content,
           animate: shouldAnimateAgentText(evt),
+          averageTokensPerSecond: evt.averageTokensPerSecond,
           model,
         });
+      }
+      previousEventType = evt.type;
+      continue;
+    }
+
+    if (evt.type === "token_update") {
+      const last = turns.at(-1);
+      if (isAssistantReplyTurn(last) && (previousEventType === "output" || previousEventType === "reasoning")) {
+        turns[turns.length - 1] = { ...last, averageTokensPerSecond: evt.averageTokensPerSecond };
       }
       previousEventType = evt.type;
       continue;

@@ -46,6 +46,10 @@ export const option = z.union([z.string(), z.object({ value: z.string(), label: 
 export type Option = z.infer<typeof option>;
 export const toOption = (value: Option) => (typeof value === "string" ? { value, label: value } : value);
 
+/** Whether a rendered interactive-answer value is an element node. */
+export const isNode = (value: unknown) =>
+  !!value && typeof value === "object" && (value as { type?: unknown }).type === "element";
+
 // Values to CSS
 
 export const CHART_COLORS = ["#8b9cff", "#62d6c5", "#f2b36f", "#d28be9", "#7dd3fc", "#a3e635"];

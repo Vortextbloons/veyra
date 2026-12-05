@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useRef, useState } from "react";
 import { Check, ChevronRight, RefreshCw } from "lucide-react";
 import { Toggle } from "@/components/toggle";
+import { ComposerPopover } from "@/components/ui/anchored-popover";
 import {
   REASONING_LEVEL_LABELS,
   type ReasoningControl,
@@ -9,8 +9,6 @@ import {
 } from "@/lib/reasoning-capabilities";
 
 const POPOVER_WIDTH = 248;
-const VIEWPORT_PAD = 12;
-const POPOVER_GAP = 8;
 /** Half the thumb width, so the rail, stops, fill, and thumb share the same centers. */
 const THUMB_INSET = 12;
 
@@ -116,11 +114,13 @@ export function ReasoningSlider({
 }: ReasoningSliderProps) {
   const [open, setOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
-  const [position, setPosition] = useState({ left: 0, bottom: 0, ready: false });
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
   // A control that becomes disabled mid-interaction closes instead of lingering.
   const expanded = open && !disabled;
+  const dismiss = useCallback(() => {
+    setOpen(false);
+    setListOpen(false);
+  }, []);
 
   const hasLevels = control !== "none" && levels.length > 0;
   const isToggleControl = control === "toggle";
@@ -146,53 +146,6 @@ export function ReasoningSlider({
         ? "Basic levels are shown."
         : "");
   const toggle = () => onChange(enabled ? "off" : levels.find((level) => level !== "off") ?? "off");
-
-  const place = useCallback(() => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const width = Math.min(POPOVER_WIDTH, window.innerWidth - VIEWPORT_PAD * 2);
-    setPosition({
-      left: Math.max(
-        VIEWPORT_PAD,
-        Math.min(rect.right - width, window.innerWidth - width - VIEWPORT_PAD),
-      ),
-      bottom: window.innerHeight - rect.top + POPOVER_GAP,
-      ready: true,
-    });
-  }, []);
-
-  useLayoutEffect(() => {
-    if (expanded) place();
-  }, [expanded, place]);
-
-  useEffect(() => {
-    if (!expanded) return;
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [expanded, place]);
-
-  useEffect(() => {
-    if (!expanded) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
-      setOpen(false);
-      setListOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        setListOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [expanded]);
 
   const togglePopover = () => {
     setListOpen(false);
@@ -221,23 +174,14 @@ export function ReasoningSlider({
         <span className="min-w-10 text-center">{label}</span>
       </button>
 
-      {expanded &&
-        createPortal(
-          <div
-            ref={popoverRef}
-            role="dialog"
-            aria-label="Reasoning effort"
-            style={{
-              position: "fixed",
-              left: position.left,
-              bottom: position.bottom,
-              width: Math.min(POPOVER_WIDTH, window.innerWidth - VIEWPORT_PAD * 2),
-              maxHeight: Math.max(160, window.innerHeight - position.bottom - VIEWPORT_PAD),
-            }}
-            className={`z-50 overflow-y-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-panel)] px-3 pb-2 pt-3 shadow-xl shadow-black/50 scrollbar-thin transition-opacity duration-150 ${
-              position.ready ? "opacity-100" : "pointer-events-none opacity-0"
-            }`}
-          >
+      <ComposerPopover
+        triggerRef={triggerRef}
+        open={expanded}
+        onDismiss={dismiss}
+        label="Reasoning effort"
+        width={POPOVER_WIDTH}
+        className="rounded-2xl px-3 pb-2 pt-3 shadow-black/50"
+      >
             <div className="flex justify-center">
               <button
                 type="button"
@@ -328,9 +272,7 @@ export function ReasoningSlider({
                 <RefreshCw className={`size-3 ${checking ? "animate-spin" : ""}`} />
               </button>
             </div>
-          </div>,
-          document.body,
-        )}
+      </ComposerPopover>
     </>
   );
 }

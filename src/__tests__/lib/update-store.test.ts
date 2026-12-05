@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUpdateStore } from "@/stores/update-store";
 import { prepareAppUpdate, installAppUpdate, type AppReleaseInfo } from "@/lib/app-update";
+import { flushBeforeExit } from "@/lib/app-shutdown";
+
+vi.mock("@/lib/app-shutdown", () => ({ flushBeforeExit: vi.fn() }));
 
 vi.mock("@/lib/app-update", () => ({
   prepareAppUpdate: vi.fn(), installAppUpdate: vi.fn(),
@@ -40,5 +43,17 @@ describe("staged updates", () => {
     expect(prepareAppUpdate).toHaveBeenCalledOnce();
     finish();
     await pending;
+  });
+
+  it("flushes shared stores before installing a staged update", async () => {
+    const order: string[] = [];
+    vi.mocked(flushBeforeExit).mockImplementationOnce(async () => { order.push("flush"); });
+    vi.mocked(installAppUpdate).mockImplementationOnce(async () => { order.push("install"); });
+    useUpdateStore.setState({ preparedRelease: release });
+
+    await useUpdateStore.getState().installUpdate(release);
+
+    expect(flushBeforeExit).toHaveBeenCalledWith("restart");
+    expect(order).toEqual(["flush", "install"]);
   });
 });

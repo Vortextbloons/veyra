@@ -15,10 +15,10 @@ import { useChatContextPanel } from "@/hooks/use-chat-context-panel";
 import { useShallow } from "zustand/react/shallow";
 
 export function ChatPanel({
-  onSend, supportsImages, providers = [], selectedProvider = "", onProviderChange,
+  onSend, providers = [], selectedProvider = "", onProviderChange,
   providerConnectionPhase = "idle", providerConnectionError = null, onProviderReconnect,
   onProviderStartServer, models = [], selectedModel = "", onModelChange, favoriteModels = [],
-  onToggleFavorite, contextStats, webSearchEnabled = false, onWebSearchChange,
+  onToggleFavorite, webSearchEnabled = false, onWebSearchChange,
   webSearchDisabled = false, webSearchDisabledReason, sidebarsCollapsed = 0, modelLoadProgress,
   agentSessions, activeAgentSessionId = null, agentRuntimeAvailable = null,
   agentProjectPath = "", onAgentProjectPathChange, onAgentRuntimeCheck, onAgentSessionStop, onRetryRequest,
@@ -44,7 +44,7 @@ export function ChatPanel({
   const context = useChatContextPanel({
     activeAgentSession: active?.projectId === project?.id && active?.projectPath.trim() === agentProjectPath.trim() ? active : null,
   });
-  const meterStats = contextStats ?? context.displayContextStats ?? {
+  const meterStats = context.displayContextStats ?? {
     estimatedTokens: 0,
     contextLimit: context.resolvedContextLength,
     percentUsed: 0,
@@ -76,7 +76,7 @@ export function ChatPanel({
     sessions={agentSessions} activeSessionId={activeAgentSessionId}
     runtimeAvailable={agentRuntimeAvailable} projectPath={agentProjectPath}
     onProjectPathChange={(path) => onAgentProjectPathChange?.(path)}
-    onCheckRuntime={() => onAgentRuntimeCheck?.()} onStopSession={(id) => onAgentSessionStop?.(id)}
+    onCheckRuntime={() => onAgentRuntimeCheck?.()}
     onRetryRequest={(turn) => onRetryRequest?.({ id: turn.id, content: turn.content })}
     onSuggestion={setSuggestedPrompt}
     connection={<ProviderConnectionBanner provider={currentProvider ?? null} phase={providerConnectionPhase} error={providerConnectionError} onReconnect={() => onProviderReconnect?.()} onStartServer={() => onProviderStartServer?.()} />}
@@ -86,7 +86,7 @@ export function ChatPanel({
         suggestedPrompt={suggestedPrompt} onSend={onSend} onStop={stop}
         busy={busy} disabled={agentRuntimeAvailable !== true || !selectedModel || (busy && !running)}
         onSteer={running ? (text) => useAgentStore.getState().steerSession(running.id, text) : undefined}
-        supportsImages={supportsImages ?? context.supportsImages} composerTextClass={sidebarsCollapsed ? "text-[14.5px]" : "text-[14px]"}
+        supportsImages={context.supportsImages} composerTextClass={sidebarsCollapsed ? "text-[14.5px]" : "text-[14px]"}
         webSearchEnabled={webSearchEnabled} onWebSearchChange={onWebSearchChange}
         webSearchDisabled={webSearchDisabled} webSearchDisabledReason={webSearchDisabledReason}
         contextIndicator={<ContextMeterButton stats={meterStats} sessionId={activeAgentSessionId ?? undefined} />}

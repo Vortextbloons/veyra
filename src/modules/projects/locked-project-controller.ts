@@ -7,6 +7,7 @@ import { saveConversationIndex, flushConversationSave } from "@/lib/conversation
 import { useVaultSessionStore } from "@/modules/projects/vault-session-store";
 import {
   flushLockedConversationSaves,
+  purgeProjectFromSharedStores,
   saveLockedConversations,
   saveLockedMemories,
 } from "@/modules/projects/locked-project-storage";
@@ -80,44 +81,6 @@ async function persistBeforeLock(projectId: string): Promise<void> {
   await flushLockedConversationSaves();
 }
 
-/**
- * Clears every in-memory copy of the project's content and asks the backend to
- * drop the key. The shared snapshot is also rewritten so the conversations that
- * were just removed from the store cannot survive in `conversations.enc`.
- */
-function clearProjectFromFrontend(projectId: string): void {
-  const chat = useChatStore.getState();
-  const remaining = chat.conversations.filter(
-    (entry) => entry.projectId !== projectId,
-  );
-  const activeRemoved = remaining.length !== chat.conversations.length
-    && !remaining.some((entry) => entry.id === chat.activeConversationId);
-  const nextLoaded = { ...chat.loadedConversations };
-  let loadedChanged = false;
-  for (const [id, conv] of Object.entries(nextLoaded)) {
-    if (conv.projectId === projectId) {
-      delete nextLoaded[id];
-      loadedChanged = true;
-    }
-  }
-  if (remaining.length !== chat.conversations.length || loadedChanged) {
-    useChatStore.setState({
-      conversations: remaining,
-      loadedConversations: nextLoaded,
-      activeConversationId: activeRemoved ? remaining[0]?.id ?? null : chat.activeConversationId,
-    });
-  }
-
-  useAgentStore.setState((state) => {
-    const sessions = state.sessions.filter((session) => session.projectId !== projectId);
-    if (sessions.length === state.sessions.length) return state;
-    const activeRemoved = !sessions.some((session) => session.id === state.activeSessionId);
-    return { sessions, activeSessionId: activeRemoved ? null : state.activeSessionId };
-  });
-
-  useMemoryStore.getState().dropLockedMemories(projectId);
-}
-
 export async function lockProjectAndConceal(
   projectId: string,
   _reason: LockReason,
@@ -130,7 +93,10 @@ export async function lockProjectAndConceal(
     if (sessionStore.generationFor(projectId) == null) {
       // Already locked (or never unlocked). Still make sure nothing stale is on
       // screen, then stop.
-      clearProjectFromFrontend(projectId);
+      purgeProjectFromSharedStores(projectId, {
+        keepActiveConversation: true,
+        dropMemories: true,
+      });
       return;
     }
 
@@ -155,7 +121,10 @@ export async function lockProjectAndConceal(
 
     // 3. Clear content and drop the key. This runs even when the save failed so
     //    no plaintext remains in the window.
-    clearProjectFromFrontend(projectId);
+    purgeProjectFromSharedStores(projectId, {
+      keepActiveConversation: true,
+      dropMemories: true,
+    });
     const { useProjectStore } = await import("./project-store");
     useProjectStore.setState((state) => ({
       projects: state.projects.map((project) => project.id === projectId ? {

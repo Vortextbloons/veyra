@@ -1,5 +1,9 @@
-import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { DEFAULT_LM_STUDIO_BASE_URL } from "@/lib/lm-studio-constants";
+import {
+  fetchNativeModels,
+  normalizeLmStudioBaseUrl,
+  reasoningReportFromEntry,
+  type LmStudioReasoningReport,
+} from "@/lib/lm-studio-client";
 import {
   REASONING_LEVELS,
   normalizeReasoningLevels,
@@ -13,62 +17,26 @@ import {
  * native `/api/v1/models` endpoint. That is authoritative for normal chat,
  * which talks to the endpoint directly instead of going through Pi.
  */
-type LmStudioReasoningReport = {
-  options: string[];
-  defaultOption?: string;
-};
-
 const CACHE_TTL_MS = 60_000;
 
 const reports = new Map<string, { at: number; report: Promise<LmStudioReasoningReport | null> }>();
 const optionsByModel = new Map<string, string[]>();
 
-function normalizeBaseUrl(baseUrl?: string): string {
-  return (baseUrl || DEFAULT_LM_STUDIO_BASE_URL).replace(/\/+$/, "");
-}
-
 function cacheKey(modelId: string, baseUrl?: string): string {
-  return JSON.stringify([modelId, normalizeBaseUrl(baseUrl)]);
-}
-
-function readReasoningReport(entry: unknown): { report: LmStudioReasoningReport | null; modelId: string } {
-  if (!entry || typeof entry !== "object") return { report: null, modelId: "" };
-  const record = entry as Record<string, unknown>;
-  const selected = typeof record.selected_variant === "string" ? record.selected_variant : "";
-  const keyed = typeof record.key === "string" ? record.key : "";
-  const modelId = (selected || keyed).trim();
-  const capabilities = record.capabilities;
-  if (!capabilities || typeof capabilities !== "object") return { report: null, modelId };
-  const reasoning = (capabilities as Record<string, unknown>).reasoning;
-  if (!reasoning || typeof reasoning !== "object") return { report: null, modelId };
-  const reasoningRecord = reasoning as Record<string, unknown>;
-  const allowed = Array.isArray(reasoningRecord.allowed_options)
-    ? reasoningRecord.allowed_options.filter((option): option is string => typeof option === "string")
-    : [];
-  if (allowed.length === 0) return { report: null, modelId };
-  const defaultOption = typeof reasoningRecord.default === "string" ? reasoningRecord.default : undefined;
-  return { report: { options: allowed, defaultOption }, modelId };
+  return JSON.stringify([modelId, normalizeLmStudioBaseUrl(baseUrl)]);
 }
 
 async function fetchReasoningReport(
   modelId: string,
   baseUrl?: string,
 ): Promise<LmStudioReasoningReport | null> {
-  try {
-    const res = await tauriFetch(`${normalizeBaseUrl(baseUrl)}/api/v1/models`);
-    if (!res.ok) return null;
-    const json = (await res.json()) as { models?: unknown[] } | unknown[];
-    const entries = Array.isArray(json) ? json : Array.isArray(json?.models) ? json.models : [];
-    const wanted = modelId.trim();
-    for (const entry of entries) {
-      const { report, modelId: entryId } = readReasoningReport(entry);
-      if (!report || !entryId) continue;
-      if (entryId === wanted || entryId.startsWith(`${wanted}@`)) return report;
-    }
-    return null;
-  } catch {
-    return null;
+  const wanted = modelId.trim();
+  for (const entry of await fetchNativeModels(baseUrl)) {
+    const report = reasoningReportFromEntry(entry);
+    if (!report) continue;
+    if (report.modelId === wanted || report.modelId.startsWith(`${wanted}@`)) return report;
   }
+  return null;
 }
 
 /** Public LM Studio options are a subset of Pi's levels; `on` means enabled. */

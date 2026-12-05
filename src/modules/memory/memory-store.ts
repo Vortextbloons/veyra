@@ -3,8 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import type { MemoryRecord, MemoryTurnInput } from "@/modules/memory/memory-types";
 import { invalidatePendingMemoryExtraction, isMemorySourceDeleted } from "./memory-lifecycle";
 import { stripLockedMemories } from "@/modules/projects/locked-project-registry";
+import { createSnapshotCipher } from "@/lib/conversation-crypto";
 
 const ENVELOPE_VERSION = 1;
+const snapshotCipher = createSnapshotCipher("veyra-memory-v1:");
 const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 const MAX_MEMORY_RECORDS = 500;
 const MAX_PROCESSED_TURNS = 1_000;
@@ -59,33 +61,17 @@ let recoveryBlockError: string | null = null;
 let needsRepairFromBackup = false;
 let needsMirroredRetry = false;
 let skippedRecordWarning: string | null = null;
-let lastRevision = 0;
 let mutationQueue: Promise<void> = Promise.resolve();
 let processedTurns: string[] = [];
 let enabledRequestVersion = 0;
 let pendingEnabledRequest: boolean | null = null;
 
-function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-
-function fromBase64(value: string): Uint8Array {
-  const binary = atob(value);
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-}
-
 async function getEncryptionKey(): Promise<CryptoKey> {
   keyPromise ??= invoke<string>("load_or_create_conversation_key")
-    .then((encoded) => {
-      const bytes = fromBase64(encoded);
+    .then(async (encoded) => {
+      const bytes = snapshotCipher.base64ToBytes(encoded);
       if (bytes.byteLength !== 32) throw new Error("invalid key");
-      return crypto.subtle.importKey("raw", toArrayBuffer(bytes), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+      return snapshotCipher.importKey(snapshotCipher.toArrayBuffer(bytes));
     })
     .catch((error: unknown) => {
       keyPromise = null;
@@ -94,30 +80,8 @@ async function getEncryptionKey(): Promise<CryptoKey> {
   return keyPromise;
 }
 
-function nextRevision(): number {
-  lastRevision = Math.max(Date.now(), lastRevision + 1);
-  return lastRevision;
-}
-
-function snapshotAad(revision: number): ArrayBuffer {
-  return toArrayBuffer(new TextEncoder().encode(`veyra-memory-v1:${revision}`));
-}
-
 async function encryptSnapshot(value: PersistedMemory): Promise<string> {
-  const revision = nextRevision();
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const cleartext = new TextEncoder().encode(JSON.stringify(value));
-  const encrypted = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: snapshotAad(revision) },
-    await getEncryptionKey(),
-    cleartext,
-  );
-  return JSON.stringify({
-    version: ENVELOPE_VERSION,
-    revision,
-    iv: toBase64(iv),
-    data: toBase64(new Uint8Array(encrypted)),
-  } satisfies EncryptedSnapshot);
+  return snapshotCipher.encrypt(value, await getEncryptionKey(), snapshotCipher.nextRevision(), ENVELOPE_VERSION);
 }
 
 class UnsupportedMemoryEnvelopeVersionError extends Error {}
@@ -234,17 +198,9 @@ function parseMemoryRecord(value: unknown): MemoryRecord | null {
 
 async function decryptSnapshot(raw: string): Promise<{ data: PersistedMemory; revision: number; discardedRecords: number }> {
   const envelope = parseEnvelope(raw);
-  const iv = fromBase64(envelope.iv);
+  const iv = snapshotCipher.base64ToBytes(envelope.iv);
   if (iv.byteLength !== 12) throw new Error("invalid iv");
-  const decrypted = await crypto.subtle.decrypt(
-    {
-      name: "AES-GCM",
-      iv: toArrayBuffer(iv),
-      additionalData: snapshotAad(envelope.revision),
-    },
-    await getEncryptionKey(),
-    toArrayBuffer(fromBase64(envelope.data)),
-  );
+  const decrypted = await snapshotCipher.decrypt(envelope, await getEncryptionKey());
   const parsed: unknown = JSON.parse(new TextDecoder().decode(decrypted));
   if (!isPlainObject(parsed) || typeof parsed.enabled !== "boolean" || !Array.isArray(parsed.records)) {
     throw new Error("invalid memory data");
@@ -465,7 +421,7 @@ export const useMemoryStore = create<MemoryStoreState>((set, get) => ({
       valid.sort((left, right) => right.revision - left.revision || right.priority - left.priority);
       const selected = valid[0];
       processedTurns = selected.data.processedTurns;
-      lastRevision = Math.max(lastRevision, selected.revision);
+      snapshotCipher.observeRevision(selected.revision);
       initialized = true;
       writesBlockedForRecovery = unsupportedVersionFound;
       recoveryBlockError = unsupportedVersionFound ? unsupportedVersionError() : null;

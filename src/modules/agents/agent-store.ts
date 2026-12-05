@@ -206,7 +206,7 @@ function parsePiEvent(raw: { stream: "stdout" | "stderr"; line: string; sequence
         return null;
 
       case "turn_start":
-        return null;
+        return event("status", "Model call started", undefined, undefined, raw.sequence);
 
       case "message_update": {
         const assistantEvent = asRecord(parsed.assistantMessageEvent);
@@ -259,9 +259,9 @@ function parsePiEvent(raw: { stream: "stdout" | "stderr"; line: string; sequence
         const msg = asRecord(parsed.message);
         if (msg && typeof msg.role === "string" && msg.role === "assistant") {
           const usage = asRecord(msg.usage);
-          if (usage && typeof usage.input === "number") {
-            return { ...event("token_update", "Token update", String(contextTokensFromUsage(usage)), undefined, raw.sequence), contextUsage: splitContextUsage(usage) };
-          }
+          return usage && typeof usage.input === "number"
+            ? { ...event("token_update", "Token update", String(contextTokensFromUsage(usage)), undefined, raw.sequence), contextUsage: splitContextUsage(usage) }
+            : event("token_update", "Token update", undefined, undefined, raw.sequence);
         }
         return null;
       }
@@ -299,6 +299,7 @@ function patchSession(
 }
 
 const STREAM_UPDATE_INTERVAL_MS = 48;
+const MIN_DECODE_WINDOW_MS = 250;
 
 function isStreamingDelta(event: AgentEvent): boolean {
   return (event.type === "output" && event.title === "Pi stream") ||
@@ -426,6 +427,7 @@ export const useAgentStore = create<AgentStore>()(
             id: message.id, type: message.role === "user" ? "status" : "output",
             title: message.role === "user" ? "Prompt" : "Pi", detail: message.content, at: message.timestamp, attachments: message.attachments, skillInvocations: message.skillInvocations, artifact: message.artifact, interactiveAnswer: message.interactiveAnswer,
             htmlPreview: message.htmlPreview,
+            averageTokensPerSecond: message.role === "assistant" ? message.performance?.tokensPerSecond : undefined,
           })),
         };
         set((state) => ({ sessions: [imported, ...state.sessions], activeSessionId: id, projectPath }));
@@ -590,7 +592,6 @@ export const useAgentStore = create<AgentStore>()(
         };
         let pendingDelta: AgentEvent | undefined;
         let callFirstTokenAt: number | undefined;
-        let lastDeltaAt = 0;
         const liveDecodeMeter = createLiveDecodeMeter(id);
         let deltaTimer: ReturnType<typeof setTimeout> | undefined;
         const flushDelta = () => {
@@ -599,13 +600,14 @@ export const useAgentStore = create<AgentStore>()(
           const delta = pendingDelta;
           pendingDelta = undefined;
           if (delta) {
-            if (callFirstTokenAt !== undefined && !abortController.signal.aborted) {
-              liveDecodeMeter.sample(delta.detail ?? "", callFirstTokenAt, lastDeltaAt);
-            }
             publishEvent(delta);
           }
         };
-        abortController.signal.addEventListener("abort", flushDelta, { once: true });
+        const onAbort = () => {
+          liveDecodeMeter.reset();
+          flushDelta();
+        };
+        abortController.signal.addEventListener("abort", onAbort, { once: true });
         // A new turn cannot inherit an approval card from the previous one.
         usePermissionStore.getState().cancelSession(id);
         // Skills the model loads during this run, appended to the request record.
@@ -710,6 +712,7 @@ export const useAgentStore = create<AgentStore>()(
             userPrompt,
           ].filter(Boolean).join("\n\n");
           const piStartedAt = performance.now();
+          let callStartedAt = piStartedAt;
           let firstTokenMs: number | undefined;
           let decodedTokens = 0;
           let decodeMs = 0;
@@ -744,12 +747,16 @@ export const useAgentStore = create<AgentStore>()(
             (rawEvent) => {
               const parsedEvent = parsePiEvent(rawEvent);
               if (!parsedEvent || abortController.signal.aborted) return;
+              if (parsedEvent.type === "status" && parsedEvent.title === "Model call started") {
+                callStartedAt = performance.now();
+                return;
+              }
               if (isStreamingDelta(parsedEvent)) {
                 const now = performance.now();
                 callFirstTokenAt ??= now;
                 firstTokenMs ??= Math.round(now - piStartedAt);
                 if (pendingDelta && pendingDelta.type !== parsedEvent.type) flushDelta();
-                lastDeltaAt = now;
+                liveDecodeMeter.sample(parsedEvent.detail ?? "");
                 if (pendingDelta) {
                   pendingDelta.detail = (pendingDelta.detail ?? "") + parsedEvent.detail;
                   pendingDelta.at = parsedEvent.at;
@@ -761,11 +768,18 @@ export const useAgentStore = create<AgentStore>()(
               }
               if (parsedEvent.type === "token_update") {
                 const usage = parsedEvent.contextUsage;
-                const callDecodeMs = callFirstTokenAt === undefined ? 0 : performance.now() - callFirstTokenAt;
+                const now = performance.now();
+                const observedDecodeMs = callFirstTokenAt === undefined ? 0 : now - callFirstTokenAt;
+                // Buffered replies can arrive just before message_end. For those,
+                // estimate throughput over the call, including time to first token.
+                const callDecodeMs = observedDecodeMs >= MIN_DECODE_WINDOW_MS
+                  ? observedDecodeMs
+                  : Math.max(MIN_DECODE_WINDOW_MS, now - callStartedAt);
                 callFirstTokenAt = undefined;
+                callStartedAt = now;
                 liveDecodeMeter.reset();
                 // Weight each model call by its decode window, excluding tool waits.
-                if (usage && callDecodeMs > 0) {
+                if (usage && usage.output > 0) {
                   decodedTokens += usage.output;
                   decodeMs += callDecodeMs;
                 }
@@ -773,7 +787,11 @@ export const useAgentStore = create<AgentStore>()(
                   ? decodedTokens / (decodeMs / 1000)
                   : undefined;
                 flushDelta();
-                const tokens = parseInt(parsedEvent.detail ?? "0", 10);
+                if (!usage) {
+                  publishEvent(parsedEvent);
+                  return;
+                }
+                const tokens = Number.parseInt(parsedEvent.detail ?? "", 10);
                 if (Number.isFinite(tokens) && tokens >= 0) {
                   set((state) => {
                     const current = state.sessions.find((item) => item.id === id);
@@ -781,7 +799,13 @@ export const useAgentStore = create<AgentStore>()(
                     return {
                       sessions: patchSession(state.sessions, id, {
                         contextTokens: tokens,
-                        contextUsage: usage && { ...usage, firstTokenMs, decodeTokensPerSecond },
+                        contextUsage: { ...usage, firstTokenMs, decodeTokensPerSecond },
+                        events: [...current.events, {
+                          ...parsedEvent,
+                          averageTokensPerSecond: usage.output > 0
+                            ? usage.output / (callDecodeMs / 1000)
+                            : undefined,
+                        }],
                       }),
                     };
                   });
@@ -861,7 +885,7 @@ export const useAgentStore = create<AgentStore>()(
         } finally {
           flushDelta();
           liveDecodeMeter.reset();
-          abortController.signal.removeEventListener("abort", flushDelta);
+          abortController.signal.removeEventListener("abort", onAbort);
           // Cancellation during retrieval used to leave a stale controller in
           // the map. Always release this run's entry, but never a newer one.
           if (sessionAbortControllers.get(id) === abortController) {

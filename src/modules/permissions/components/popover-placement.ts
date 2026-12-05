@@ -47,17 +47,3 @@ export function placePopoverAbove(
 
   return { left, bottom, width, maxHeight };
 }
-
-/** Whether a placement keeps the whole box on screen. */
-export function isPopoverOnScreen(
-  placement: { left: number; width: number; bottom: number; maxHeight: number },
-  viewport: { width: number; height: number },
-  pad: number = POPOVER_VIEWPORT_PAD,
-): boolean {
-  return (
-    placement.left >= pad - 0.5 &&
-    placement.left + placement.width <= viewport.width - pad + 0.5 &&
-    placement.bottom <= viewport.height &&
-    placement.maxHeight > 0
-  );
-}

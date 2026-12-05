@@ -17,7 +17,7 @@ vi.mock("@/modules/memory/memory-source-policy", () => ({
   isKnownMemorySource: () => true,
 }));
 
-vi.mock("@/stores/settings-store", () => ({ useSettingsStore: { getState: () => ({ backgroundJobsEnabled: mocks.backgroundJobsEnabled }) } }));
+vi.mock("@/stores/settings-store", () => ({ useSettingsStore: { getState: () => ({ backgroundJobsEnabled: mocks.backgroundJobsEnabled, backgroundModelId: "", backgroundProviderId: "" }) } }));
 vi.mock("@/stores/provider-store", () => ({ useProviderStore: { getState: () => ({ selectedProvider: "lm-studio", selectedModel: mocks.selectedModel }) } }));
 vi.mock("@/lib/connectivity/provider-connectivity", () => ({ isProviderAllowedForConnectivity: () => true }));
 vi.mock("@/lib/agent-run-control", () => ({ waitForAgentRunsIdle: async () => {} }));

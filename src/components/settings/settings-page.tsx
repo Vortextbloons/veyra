@@ -1,4 +1,5 @@
-import { useState } from "react";
+/* eslint-disable react-refresh/only-export-components */
+import { useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   Cpu,
@@ -22,6 +23,7 @@ import {
   SettingsSectionTabs,
   type SettingsSectionItem,
 } from "./settings-ui";
+import { SettingsActionsContext } from "./settings-actions-context";
 
 type SettingsTab = "app" | "models" | "chat" | "tools" | "privacy";
 type PageId = SettingsTab | "skills";
@@ -118,6 +120,7 @@ export function SettingsPage({
   // Keep the last section chosen on each page so switching pages and back does
   // not drop the user at the top of a long page.
   const [activeSections, setActiveSections] = useState<Record<string, string>>({});
+  const [pageActions, setPageActions] = useState<ReactNode>(null);
   const openSettings = useSettingsStore((s) => s.openSettings);
 
   const pageId: PageId = section === "skills" ? "skills" : activeTab;
@@ -125,6 +128,7 @@ export function SettingsPage({
   const activeSection = activeSections[pageId] ?? page.sections[0].id;
 
   return (
+    <SettingsActionsContext.Provider value={setPageActions}>
     <main className="flex h-full min-w-0 flex-1 flex-col bg-[var(--color-bg)]">
       <div className="flex min-h-0 flex-1">
         <nav
@@ -201,6 +205,7 @@ export function SettingsPage({
                   {page.blurb}
                 </p>
               </div>
+              {pageActions && <div className="flex shrink-0 items-center gap-2">{pageActions}</div>}
             </div>
             <SettingsSectionTabs
               sections={page.sections}
@@ -226,6 +231,7 @@ export function SettingsPage({
         </div>
       </div>
     </main>
+    </SettingsActionsContext.Provider>
   );
 }
 

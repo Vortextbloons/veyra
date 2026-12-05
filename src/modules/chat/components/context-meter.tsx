@@ -1,19 +1,27 @@
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Wrench, X } from "lucide-react";
 import type { ContextBreakdown, ContextStats } from "@/modules/chat/chat-types";
 import { CONTEXT_BLOCK_ACCENTS } from "@/modules/chat/chat-types";
-import { getBreakdownInputTokens } from "@/lib/context-breakdown";
 import { formatTokenCount } from "@/lib/format-tokens";
 import { formatTokensPerSecond } from "@/lib/performance";
 import { DialogSurface } from "@/components/dialog-surface";
+import { useAnchoredPopover } from "@/components/ui/anchored-popover";
 import { useLiveDecodeSpeed } from "@/modules/agents/live-decode-speed";
+import { useAgentStore } from "@/modules/agents/agent-store";
+import { hasRunningTool } from "@/modules/agents/tool-activity";
 import { ContextBreakdownPanel } from "@/modules/chat/components/context-breakdown";
 
 const POPOVER_WIDTH = 228;
-const VIEWPORT_PAD = 12;
-const POPOVER_GAP = 10;
 const DIAL_MAX_TPS = 200;
+
+/** Prompt tokens currently sent to the model (system blocks + included messages). */
+function getBreakdownInputTokens(breakdown: ContextBreakdown): number {
+  const includedMessageTokens = breakdown.messageBlocks
+    .filter((block) => !block.dropped)
+    .reduce((sum, block) => sum + block.tokenCount, 0);
+  return breakdown.totalSystemTokens + includedMessageTokens;
+}
 
 function tokenLength(tokens: number, contextLimit: number, circumference: number): number {
   if (tokens <= 0 || contextLimit <= 0) return 0;
@@ -70,7 +78,7 @@ function percentTextClass(percent: number): string {
   return "text-white";
 }
 
-export function ContextMeterRing({ percent, breakdown, usage }: { percent: number; breakdown?: ContextBreakdown; usage?: ContextStats }) {
+function ContextMeterRing({ percent, breakdown, usage }: { percent: number; breakdown?: ContextBreakdown; usage?: ContextStats }) {
   const size = 28;
   const radius = 12;
   const circumference = 2 * Math.PI * radius;
@@ -87,12 +95,12 @@ export function ContextMeterRing({ percent, breakdown, usage }: { percent: numbe
           return <circle key={index} cx="14" cy="14" r={radius} fill="none" stroke={segment.color} strokeWidth="3.5" strokeDasharray={`${segment.length} ${circumference}`} strokeDashoffset={-start} />;
         })}
       </svg>
-      <span className={`absolute text-[7.5px] font-semibold tabular-nums ${percentTextClass(displayPercent)}`}>{displayPercent}%</span>
+      <span className={`absolute inset-0 flex items-center justify-center text-[7.5px] font-semibold tabular-nums ${percentTextClass(displayPercent)}`}>{displayPercent}%</span>
     </span>
   );
 }
 
-export function ContextMeterBar({
+function ContextMeterBar({
   percent,
   breakdown,
   reservedPercent = 0,
@@ -166,10 +174,19 @@ function ContextMeterDetails({
   );
 }
 
-function DecodeSpeedometer({ completedRate, sessionId }: { completedRate?: number; sessionId?: string }) {
-  const liveRate = useLiveDecodeSpeed((state) => sessionId ? state[sessionId] : undefined);
-  const rate = liveRate ?? completedRate;
-  const sweep = Math.min(rate ?? 0, DIAL_MAX_TPS) / DIAL_MAX_TPS * 180;
+function DecodeSpeedometer({ sessionId }: { sessionId?: string }) {
+  const liveRate = useLiveDecodeSpeed((state) => sessionId ? state[sessionId] ?? 0 : 0);
+  const toolRunning = useAgentStore((state) => hasRunningTool(state.sessions.find((session) => session.id === sessionId)));
+  const rate = Math.round(liveRate);
+  const sweep = Math.min(rate, DIAL_MAX_TPS) / DIAL_MAX_TPS * 180;
+  if (toolRunning) {
+    return (
+      <div className="mx-auto flex h-16 flex-col items-center justify-center gap-1.5 text-[var(--color-text)]">
+        <Wrench className="size-4 text-[var(--color-accent)]" aria-hidden="true" />
+        <span className="text-sm font-semibold">Running tool</span>
+      </div>
+    );
+  }
   return (
     <div className="relative mx-auto h-16 w-32 overflow-hidden text-center">
       <div
@@ -182,9 +199,9 @@ function DecodeSpeedometer({ completedRate, sessionId }: { completedRate?: numbe
       />
       <div className="absolute inset-x-0 bottom-0">
         <div className="text-base font-semibold tabular-nums text-[var(--color-text)]">
-          {rate === undefined ? "—" : `${liveRate === undefined ? "" : "≈"}${formatTokensPerSecond(rate)}`}
+          {rate > 0 ? "≈" : ""}{rate} tok/s
         </div>
-        <div className="text-[10px] text-[var(--color-text-dim)]">{liveRate === undefined ? "Decode speed" : "Live decode speed"}</div>
+        <div className="text-[10px] text-[var(--color-text-dim)]">Current decode speed</div>
       </div>
     </div>
   );
@@ -206,19 +223,11 @@ export function ContextMeterButton({
   const remainingTokens = Math.max(0, limit - usedTokens - reservedTokens);
   const reservedPercent = limit > 0 ? reservedTokens / limit * 100 : 0;
   const tooltipId = useId();
-  const [position, setPosition] = useState<{ left: number; bottom: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const closeDialog = useCallback(() => setDialogOpen(false), []);
-
-  function showSummary(trigger: HTMLButtonElement) {
-    if (dialogOpen) return;
-    const rect = trigger.getBoundingClientRect();
-    const width = Math.min(POPOVER_WIDTH, window.innerWidth - VIEWPORT_PAD * 2);
-    setPosition({
-      left: Math.max(VIEWPORT_PAD, Math.min(rect.right - width, window.innerWidth - width - VIEWPORT_PAD)),
-      bottom: window.innerHeight - rect.top + POPOVER_GAP,
-    });
-  }
+  const summaryPlacement = useAnchoredPopover(triggerRef, summaryOpen && !dialogOpen, { width: POPOVER_WIDTH });
 
   const usageRows = [
     { label: "Used context", value: usedTokens },
@@ -235,35 +244,36 @@ export function ContextMeterButton({
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
         aria-label={`Context usage, ${percent}% used. Open context details`}
         aria-haspopup="dialog"
         aria-expanded={dialogOpen}
-        aria-describedby={position && !dialogOpen ? tooltipId : undefined}
+        aria-describedby={summaryPlacement ? tooltipId : undefined}
         onClick={() => {
-          setPosition(null);
+          setSummaryOpen(false);
           setDialogOpen(true);
         }}
-        onMouseEnter={(event) => showSummary(event.currentTarget)}
-        onMouseLeave={() => setPosition(null)}
-        onFocus={(event) => showSummary(event.currentTarget)}
-        onBlur={() => setPosition(null)}
+        onMouseEnter={() => { if (!dialogOpen) setSummaryOpen(true); }}
+        onMouseLeave={() => setSummaryOpen(false)}
+        onFocus={() => { if (!dialogOpen) setSummaryOpen(true); }}
+        onBlur={() => setSummaryOpen(false)}
         onKeyDown={(event) => {
-          if (event.key === "Escape") setPosition(null);
+          if (event.key === "Escape") setSummaryOpen(false);
         }}
         className="grid size-8 place-items-center rounded-full transition-colors hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
       >
         <ContextMeterRing percent={percent} breakdown={breakdown} usage={stats} />
       </button>
 
-      {position && !dialogOpen && createPortal(
+      {summaryPlacement && createPortal(
         <div
           id={tooltipId}
           role="tooltip"
-          style={{ ...position, width: POPOVER_WIDTH, maxWidth: `calc(100vw - ${VIEWPORT_PAD * 2}px)` }}
+          style={{ left: summaryPlacement.left, bottom: summaryPlacement.bottom, width: summaryPlacement.width }}
           className="pointer-events-none fixed z-40 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-4 pb-3 pt-4 shadow-xl shadow-black/40"
         >
-          <DecodeSpeedometer completedRate={stats?.decodeTokensPerSecond} sessionId={sessionId} />
+          <DecodeSpeedometer sessionId={sessionId} />
           <div className="mt-3 border-t border-[var(--color-border)] pt-2">
             <div className="flex justify-between gap-2 text-[11px] tabular-nums">
               <span className="text-[var(--color-text-dim)]">Context</span>
@@ -314,7 +324,7 @@ export function ContextMeterButton({
               {(stats?.firstTokenMs !== undefined || stats?.decodeTokensPerSecond !== undefined) && (
                 <dl className="mt-3 space-y-1.5 border-t border-[var(--color-border)] pt-3">
                   {stats.firstTokenMs !== undefined && <ContextStat label="First token (turn)" value={`${stats.firstTokenMs.toLocaleString()} ms`} />}
-                  {stats.decodeTokensPerSecond !== undefined && <ContextStat label="Decode speed (turn)" value={formatTokensPerSecond(stats.decodeTokensPerSecond)} />}
+                  {stats.decodeTokensPerSecond !== undefined && <ContextStat label="Average decode speed (turn)" value={formatTokensPerSecond(stats.decodeTokensPerSecond)} />}
                 </dl>
               )}
             </section>

@@ -8,17 +8,17 @@ import type { Artifact } from "@/modules/chat/artifact";
 import type { HtmlPreview } from "@/modules/chat/html-preview";
 import type { SkillInvocation } from "@/modules/extensions/extension-types";
 
-export type ChatRole = "user" | "assistant" | "system";
+type ChatRole = "user" | "assistant" | "system";
 
-export type WebSearchSource = Pick<SearchResult, "id" | "title" | "url"> & {
+type WebSearchSource = Pick<SearchResult, "id" | "title" | "url"> & {
   snippet: string;
   fetch?: SourceFetch;
 };
 
-export type WebSearchPhase = "searching" | "fetching" | "reading" | "done" | "error";
+type WebSearchPhase = "searching" | "fetching" | "reading" | "done" | "error";
 
 /** One web_search tool invocation (supports multi-search tool chains). */
-export type WebSearchRound = {
+type WebSearchRound = {
   id: string;
   query: string;
   phase: WebSearchPhase;
@@ -27,13 +27,13 @@ export type WebSearchRound = {
   error?: string;
 };
 
-export type WebSearchState = {
+type WebSearchState = {
   rounds: WebSearchRound[];
 };
 
-export type ToolCallPhase = "pending" | "running" | "retrying" | "done" | "error";
+type ToolCallPhase = "pending" | "running" | "retrying" | "done" | "error";
 
-export type ToolCallState = {
+type ToolCallState = {
   id: string;
   name: string;
   label: string;
@@ -139,7 +139,7 @@ export interface ContextStats {
 
 // ── Context breakdown ─────────────────────────────────────────────────────
 
-export type ContextBlockCategory =
+type ContextBlockCategory =
   | "system_core"
   | "model_identity"
   | "user_prompt"
@@ -217,7 +217,6 @@ export interface ChatPanelProps {
     text: string,
     attachments?: MessageAttachment[],
   ) => void;
-  supportsImages?: boolean;
   providers?: ProviderInfo[];
   selectedProvider?: string;
   onProviderChange?: (id: string) => void;
@@ -232,7 +231,6 @@ export interface ChatPanelProps {
   onToggleFavorite?: (id: string) => void;
   /** 0 = all side panels open, 1 = recent chats collapsed */
   sidebarsCollapsed?: number;
-  contextStats?: ContextStats;
   /** Per-chat web search toggle, seeded from the Web search setting. */
   webSearchEnabled?: boolean;
   onWebSearchChange?: (enabled: boolean) => void;

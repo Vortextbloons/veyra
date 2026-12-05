@@ -42,6 +42,7 @@ export type AgentEvent = {
   htmlPreview?: HtmlPreview;
   interactiveAnswer?: InteractiveAnswer;
   contextUsage?: ContextTokenUsage;
+  averageTokensPerSecond?: number;
 };
 
 export type AgentSession = {

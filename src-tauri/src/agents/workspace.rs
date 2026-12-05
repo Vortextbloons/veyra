@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,17 +16,34 @@ pub struct WorkspaceListing {
     truncated: bool,
 }
 
-fn inspect(root: &Path, relative_path: &str) -> Result<WorkspaceListing, String> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| "Project folder is unavailable")?;
+/// Canonicalize both sides of a relative path and reject anything escaping
+/// the root, so symlinks cannot expose locations outside the workspace.
+fn resolve_inside(
+    root: &Path,
+    relative_path: &str,
+    root_error: &str,
+    target_error: &str,
+    escape_error: &str,
+) -> Result<PathBuf, String> {
+    let root = root.canonicalize().map_err(|_| root_error.to_string())?;
     let target = root
         .join(relative_path)
         .canonicalize()
-        .map_err(|_| "Path is unavailable")?;
+        .map_err(|_| target_error.to_string())?;
     if !target.starts_with(&root) {
-        return Err("Path must stay inside the project".into());
+        return Err(escape_error.to_string());
     }
+    Ok(target)
+}
+
+fn inspect(root: &Path, relative_path: &str) -> Result<WorkspaceListing, String> {
+    let target = resolve_inside(
+        root,
+        relative_path,
+        "Project folder is unavailable",
+        "Path is unavailable",
+        "Path must stay inside the project",
+    )?;
     if target.is_dir() {
         let mut entries = Vec::new();
         let mut truncated = false;
@@ -103,9 +120,14 @@ pub async fn inspect_project_resource(root_path: String, relative_path: String) 
 #[tauri::command]
 pub async fn read_project_resource(root_path: String, relative_path: String) -> Result<Vec<u8>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = Path::new(&root_path).canonicalize().map_err(|_| "Resource is unavailable")?;
-        let target = root.join(relative_path).canonicalize().map_err(|_| "File is unavailable")?;
-        if !target.starts_with(&root) || !target.is_file() {
+        let target = resolve_inside(
+            Path::new(&root_path),
+            &relative_path,
+            "Resource is unavailable",
+            "File is unavailable",
+            "File must be inside the attached resource",
+        )?;
+        if !target.is_file() {
             return Err("File must be inside the attached resource".to_string());
         }
         let file = std::fs::File::open(target).map_err(|error| error.to_string())?;

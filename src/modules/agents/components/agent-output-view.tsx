@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useMemo, useState } from "react";
 import { ChevronRight, Sparkles, Wrench } from "lucide-react";
 import type { AgentSession } from "@/modules/agents/agent-types";
 import { AgentChatTurn } from "@/modules/agents/components/agent-chat-turn";
+import { formatTokensPerSecond } from "@/lib/performance";
 import { createAgentTranscriptProjection, type AgentChatTurnModel } from "@/modules/agents/agent-chat-turns";
 import { activityTimestamp, describeToolCall, describeToolGroup } from "@/modules/agents/tool-activity";
 import { ToolActivityIcon } from "@/modules/agents/components/tool-activity-icon";
@@ -65,7 +66,6 @@ export function AgentOutputView({
   onRetry,
 }: {
   session: AgentSession;
-  onStop: (id: string) => void;
   onFollowUp?: (prompt: string) => void;
   /** Repeats a request with the Skill instructions recorded on it. */
   onRetry?: (turn: AgentChatTurnModel) => void;
@@ -109,7 +109,12 @@ export function AgentOutputView({
               return <ToolActivityGroup key={row.id} label={row.label} turns={row.turns} />;
             }
             return (
-              <div key={row.id}>
+              <div
+                key={row.id}
+                title={row.turn.averageTokensPerSecond === undefined
+                  ? undefined
+                  : `Average decode speed: ${formatTokensPerSecond(row.turn.averageTokensPerSecond)}`}
+              >
                 <AgentChatTurn
                   turn={row.turn}
                   isStreaming={isRunning && row.turn.id === lastTurnId}

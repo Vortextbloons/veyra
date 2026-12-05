@@ -1,10 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { defineComponent } from "@openuidev/react-lang";
 import { z } from "zod/v4";
-import { CHART_COLORS, bg, color, cx, numberText } from "./style";
-
-const isNode = (value: unknown) =>
-  !!value && typeof value === "object" && (value as { type?: unknown }).type === "element";
+import { CHART_COLORS, bg, color, cx, isNode, numberText } from "./style";
 
 export const Table = defineComponent({
   name: "Table",

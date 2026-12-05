@@ -1,6 +1,6 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { inferSupportsImages } from "@/lib/message-attachments";
-import { sendOpenAiCompatibleChat } from "@/lib/lm-studio-openai";
+import { sendOpenAiCompatibleChat } from "@/lib/lm-studio-chat";
 import type { ModelInfo } from "@/modules/chat/chat-types";
 import type { ProviderAdapter } from "@/lib/providers/types";
 import { loadCloudCredential, type CloudProviderConfig, type CloudProviderPreset } from "@/lib/providers/cloud-config";

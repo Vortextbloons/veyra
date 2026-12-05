@@ -1,6 +1,68 @@
 use crate::web_search::fetch_cache;
-use crate::web_search::fetch_types::{FetchedPage, MAX_BODY_BYTES, MIN_CONTENT_CHARS};
+use crate::web_search::fetch_types::{FetchError, FetchedPage, MAX_BODY_BYTES, MIN_CONTENT_CHARS};
+pub(crate) use crate::web_search::fetch_types::FetchIoError;
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::time::{Duration, Instant};
+
+/// A server-supplied Retry-After, when it is a plain number of seconds.
+/// Unsupported formats are ignored so callers fall back to local backoff.
+pub(crate) fn retry_after(response: &reqwest::Response) -> Option<Duration> {
+    response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_secs)
+}
+
+pub(crate) fn backoff(attempt: u32) -> Duration {
+    Duration::from_millis(250u64 << attempt.min(3))
+}
+
+/// A server-supplied Retry-After must not pin a Tauri task for minutes/hours.
+pub(crate) const MAX_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+const TTL_CACHE_MAX_ENTRIES: usize = 128;
+
+/// Small in-memory cache shared by the direct-source searches and the SERP
+/// cache. Expired entries are evicted on write, and the cache is capped so a
+/// long-lived desktop session cannot grow it without bound.
+pub(crate) struct TtlCache<K, V> {
+    entries: Mutex<HashMap<K, (V, Instant)>>,
+    ttl: Duration,
+}
+
+impl<K: Eq + Hash, V> TtlCache<K, V> {
+    pub(crate) fn new(ttl: Duration) -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+            ttl,
+        }
+    }
+}
+
+impl<K: Eq + Hash, V: Clone> TtlCache<K, V> {
+    pub(crate) fn get(&self, key: &K) -> Option<V> {
+        self.entries.lock().get(key).and_then(|(value, fetched_at)| {
+            if fetched_at.elapsed() <= self.ttl {
+                Some(value.clone())
+            } else {
+                None
+            }
+        })
+    }
+
+    pub(crate) fn insert(&self, key: K, value: V) {
+        let mut guard = self.entries.lock();
+        guard.retain(|_, (_, fetched_at)| fetched_at.elapsed() <= self.ttl);
+        if guard.len() >= TTL_CACHE_MAX_ENTRIES {
+            guard.clear();
+        }
+        guard.insert(key, (value, Instant::now()));
+    }
+}
 
 /// Byte index after at most `max_chars` Unicode scalars (always on a char boundary).
 pub(crate) fn byte_index_at_char_limit(text: &str, max_chars: usize) -> usize {
@@ -36,20 +98,6 @@ pub(crate) fn is_cancelled(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|d| d <= Instant::now())
 }
 
-pub(crate) struct FetchIoError {
-    pub status: &'static str,
-    pub reason: String,
-}
-
-impl FetchIoError {
-    pub(crate) fn new(status: &'static str, reason: impl Into<String>) -> Self {
-        Self {
-            status,
-            reason: reason.into(),
-        }
-    }
-}
-
 /// Read the response body in streaming chunks, enforcing the cap while reading
 /// instead of buffering an unbounded body first. Also re-checks the deadline
 /// between chunks so a slow-drip response cannot outlive the batch budget.
@@ -60,7 +108,7 @@ pub(crate) async fn read_body_capped(
 ) -> Result<Vec<u8>, FetchIoError> {
     if let Some(len) = response.content_length() {
         if len > max_bytes as u64 {
-            return Err(FetchIoError::new(
+            return Err(FetchError::io(
                 "too_large",
                 format!(
                     "Response exceeds {} MB (Content-Length)",
@@ -80,7 +128,7 @@ pub(crate) async fn read_body_capped(
 
     loop {
         if is_cancelled(deadline) {
-            return Err(FetchIoError::new("timeout", "Fetch time budget exhausted"));
+            return Err(FetchError::io("timeout", "Fetch time budget exhausted"));
         }
         let effective = deadline_remaining(deadline)
             .map(|remaining| remaining.min(chunk_timeout))
@@ -89,20 +137,20 @@ pub(crate) async fn read_body_capped(
             Ok(Ok(Some(chunk))) => chunk,
             Ok(Ok(None)) => break,
             Ok(Err(e)) => {
-                return Err(FetchIoError::new(
+                return Err(FetchError::io(
                     "network",
                     format!("Failed to read body: {e}"),
                 ))
             }
             Err(_) => {
-                return Err(FetchIoError::new(
+                return Err(FetchError::io(
                     "timeout",
                     "Timed out while reading response body",
                 ))
             }
         };
         if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
-            return Err(FetchIoError::new(
+            return Err(FetchError::io(
                 "too_large",
                 format!(
                     "Response exceeds {} MB",

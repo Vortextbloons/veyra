@@ -255,8 +255,8 @@ pub fn write_record(
         kind: kind.to_string(),
         id: id.to_string(),
         revision,
-        nonce_b64: base64_encode(nonce),
-        data_b64: base64_encode(ciphertext),
+        nonce_b64: crypto::b64_encode(nonce),
+        data_b64: crypto::b64_encode(ciphertext),
         updated_at: updated_at.to_string(),
     };
     let json = serde_json::to_vec(&envelope)
@@ -277,8 +277,10 @@ pub fn read_record_raw(
         match fs::read(path) {
             Ok(bytes) => match parse_envelope(&bytes, kind, id) {
                 Ok(envelope) => {
-                    let nonce = decode(&envelope.nonce_b64)?;
-                    let data = decode(&envelope.data_b64)?;
+                    let nonce = crypto::b64_decode(&envelope.nonce_b64)
+                        .map_err(|_| "The vault record is not valid base64.".to_string())?;
+                    let data = crypto::b64_decode(&envelope.data_b64)
+                        .map_err(|_| "The vault record is not valid base64.".to_string())?;
                     if data.len() > MAX_RECORD_BYTES + 64 {
                         last_error = "The vault record is larger than the supported limit.".into();
                         continue;
@@ -363,22 +365,6 @@ pub fn write_commit_marker(paths: &VaultPaths, project_id: &str, at: &str) -> Re
     atomic_write(&paths.commit_log(), &json, false)
 }
 
-fn base64_encode(bytes: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
-fn decode(value: &str) -> Result<Vec<u8>, String> {
-    bytes_from_base64(value)
-}
-
-fn bytes_from_base64(value: &str) -> Result<Vec<u8>, String> {
-    use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD
-        .decode(value.trim())
-        .map_err(|_| "The vault record is not valid base64.".to_string())
-}
-
 /// Best-effort verification used by migration before ownership is committed.
 pub fn verify_record(
     header: &VaultHeader,
@@ -428,13 +414,12 @@ mod tests {
     }
 
     fn fast_params() -> KdfParams {
-        use base64::Engine as _;
         KdfParams {
             algorithm: "argon2id".into(),
             m_cost_kib: 32_768,
             t_cost: 1,
             p_cost: 1,
-            salt_b64: base64::engine::general_purpose::STANDARD.encode([3_u8; 16]),
+            salt_b64: crypto::b64_encode(&[3_u8; 16]),
         }
     }
 

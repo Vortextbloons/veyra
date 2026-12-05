@@ -11,7 +11,7 @@ use crate::web_search::fetch_utils::{
 };
 
 #[derive(Clone, Copy)]
-enum DocumentKind {
+pub(crate) enum OfficeKind {
     Pdf,
     Docx,
     Xlsx,
@@ -19,7 +19,7 @@ enum DocumentKind {
     Epub,
 }
 
-impl DocumentKind {
+impl OfficeKind {
     fn source_type(self) -> &'static str {
         match self {
             Self::Pdf => "pdf",
@@ -52,30 +52,29 @@ impl DocumentKind {
 }
 
 pub(crate) fn is_docx_url(url: &str) -> bool {
-    let lower = url.to_lowercase();
-    lower.contains(".docx") || lower.contains("officedocument.wordprocessingml")
+    url_has_extension(url, ".docx") || url.to_lowercase().contains("officedocument.wordprocessingml")
 }
 
 pub(crate) fn is_pptx_url(url: &str) -> bool {
-    let lower = url.to_lowercase();
-    lower.contains(".pptx") || lower.contains("officedocument.presentationml")
+    url_has_extension(url, ".pptx") || url.to_lowercase().contains("officedocument.presentationml")
 }
 
 pub(crate) fn is_xlsx_url(url: &str) -> bool {
-    let lower = url.to_lowercase();
-    lower.contains(".xlsx") || lower.contains("officedocument.spreadsheetml")
+    url_has_extension(url, ".xlsx") || url.to_lowercase().contains("officedocument.spreadsheetml")
 }
 
 pub(crate) fn is_epub_url(url: &str) -> bool {
-    url.to_lowercase().contains(".epub")
+    url_has_extension(url, ".epub")
 }
 
 pub(crate) fn is_office_url(url: &str) -> bool {
     is_docx_url(url) || is_pptx_url(url) || is_xlsx_url(url) || is_legacy_office_url(url)
 }
 
-fn handle_document(
-    kind: DocumentKind,
+/// One dispatch point for document extraction. Callers pass the already
+/// classified kind instead of going through per-format wrapper functions.
+pub(crate) fn handle_document(
+    kind: OfficeKind,
     url: &str,
     bytes: &[u8],
     max_chars: usize,
@@ -85,7 +84,7 @@ fn handle_document(
 }
 
 fn finish_document(
-    kind: DocumentKind,
+    kind: OfficeKind,
     url: &str,
     extracted: Result<String, String>,
     max_chars: usize,
@@ -96,7 +95,7 @@ fn finish_document(
         Err(error) => return make_error_page(url, max_chars, "extraction", &error, cache_dir),
     };
     let trimmed = text.trim();
-    if trimmed.is_empty() && matches!(kind, DocumentKind::Epub) {
+    if trimmed.is_empty() && matches!(kind, OfficeKind::Epub) {
         return make_error_page(
             url,
             max_chars,
@@ -143,51 +142,6 @@ fn finish_document(
     }
 }
 
-pub(crate) fn handle_pdf(
-    url: &str,
-    bytes: &[u8],
-    max_chars: usize,
-    cache_dir: &std::path::Path,
-) -> FetchedPage {
-    handle_document(DocumentKind::Pdf, url, bytes, max_chars, cache_dir)
-}
-
-pub(crate) fn handle_docx(
-    url: &str,
-    bytes: &[u8],
-    max_chars: usize,
-    cache_dir: &std::path::Path,
-) -> FetchedPage {
-    handle_document(DocumentKind::Docx, url, bytes, max_chars, cache_dir)
-}
-
-pub(crate) fn handle_xlsx(
-    url: &str,
-    bytes: &[u8],
-    max_chars: usize,
-    cache_dir: &std::path::Path,
-) -> FetchedPage {
-    handle_document(DocumentKind::Xlsx, url, bytes, max_chars, cache_dir)
-}
-
-pub(crate) fn handle_pptx(
-    url: &str,
-    bytes: &[u8],
-    max_chars: usize,
-    cache_dir: &std::path::Path,
-) -> FetchedPage {
-    handle_document(DocumentKind::Pptx, url, bytes, max_chars, cache_dir)
-}
-
-pub(crate) fn handle_epub(
-    url: &str,
-    bytes: &[u8],
-    max_chars: usize,
-    cache_dir: &std::path::Path,
-) -> FetchedPage {
-    handle_document(DocumentKind::Epub, url, bytes, max_chars, cache_dir)
-}
-
 pub(crate) fn fetch_office_document(
     url: &str,
     bytes: &[u8],
@@ -195,8 +149,8 @@ pub(crate) fn fetch_office_document(
     cache_dir: &std::path::Path,
 ) -> FetchedPage {
     if contains_ole_compound_signature(bytes) && !is_zip_archive(bytes) {
-        if is_xlsx_url(url) || url_has_extension(url, ".xls") {
-            return handle_xlsx(url, bytes, max_chars, cache_dir);
+        if url_has_extension(url, ".xlsx") || url_has_extension(url, ".xls") {
+            return handle_document(OfficeKind::Xlsx, url, bytes, max_chars, cache_dir);
         }
         return make_error_page(
             url,
@@ -210,16 +164,16 @@ pub(crate) fn fetch_office_document(
     let lower = url.to_lowercase();
     if is_docx_url(url) || is_xlsx_url(url) || is_pptx_url(url) {
         if lower.contains(".docx") {
-            return handle_docx(url, bytes, max_chars, cache_dir);
+            return handle_document(OfficeKind::Docx, url, bytes, max_chars, cache_dir);
         }
         if lower.contains(".xlsx") {
-            return handle_xlsx(url, bytes, max_chars, cache_dir);
+            return handle_document(OfficeKind::Xlsx, url, bytes, max_chars, cache_dir);
         }
         if lower.contains(".pptx") {
-            return handle_pptx(url, bytes, max_chars, cache_dir);
+            return handle_document(OfficeKind::Pptx, url, bytes, max_chars, cache_dir);
         }
     }
-    handle_docx(url, bytes, max_chars, cache_dir)
+    handle_document(OfficeKind::Docx, url, bytes, max_chars, cache_dir)
 }
 
 #[cfg(test)]
@@ -243,7 +197,7 @@ mod tests {
         let cache_dir = cache_dir();
         let url = "https://example.com/report.docx";
         let text = format!("Veyra marker. {}", "supporting text ".repeat(20));
-        let page = finish_document(DocumentKind::Docx, url, Ok(text), 120, &cache_dir);
+        let page = finish_document(OfficeKind::Docx, url, Ok(text), 120, &cache_dir);
 
         assert_eq!(page.status, "ok");
         assert_eq!(page.source_type.as_deref(), Some("docx"));
@@ -258,7 +212,7 @@ mod tests {
     fn preserves_web_empty_content_errors() {
         let cache_dir = cache_dir();
         let epub = finish_document(
-            DocumentKind::Epub,
+            OfficeKind::Epub,
             "https://example.com/book.epub",
             Ok(String::new()),
             1_000,
@@ -270,7 +224,7 @@ mod tests {
         );
 
         let docx = finish_document(
-            DocumentKind::Docx,
+            OfficeKind::Docx,
             "https://example.com/report.docx",
             Ok(String::new()),
             1_000,

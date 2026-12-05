@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use url::{Host, Url};
 
 use crate::web_search::fetch_types::{FETCH_CLIENT, MAX_BODY_BYTES, USER_AGENT};
-use crate::web_search::fetch_utils::{deadline_remaining, read_body_capped, FetchIoError};
+use crate::web_search::fetch_types::{FetchError, FetchIoError};
+use crate::web_search::fetch_utils::{deadline_remaining, read_body_capped};
 
 const DNS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -154,14 +155,14 @@ pub(crate) struct ValidatedTarget {
 pub(crate) async fn resolve_validated_target(
     parsed: &Url,
     deadline: Option<Instant>,
-) -> Result<ValidatedTarget, String> {
+) -> Result<ValidatedTarget, FetchIoError> {
     if let Some(remaining) = deadline_remaining(deadline) {
         if remaining.is_zero() {
-            return Err("Fetch time budget exhausted".into());
+            return Err(FetchError::io("timeout", "Fetch time budget exhausted"));
         }
     }
 
-    match inspect_url_target(parsed)? {
+    match inspect_url_target(parsed).map_err(|reason| FetchError::io("ssrf_blocked", reason))? {
         UrlTarget::Literal(ip) => Ok(ValidatedTarget {
             host: None,
             addr: ip,
@@ -171,20 +172,28 @@ pub(crate) async fn resolve_validated_target(
                 .map(|r| r.min(DNS_LOOKUP_TIMEOUT))
                 .unwrap_or(DNS_LOOKUP_TIMEOUT);
             if remaining.is_zero() {
-                return Err("Fetch time budget exhausted".into());
+                return Err(FetchError::io("timeout", "Fetch time budget exhausted"));
             }
             let lookup = tokio::net::lookup_host((target.lookup_host.clone(), target.port));
             let resolved = match tokio::time::timeout(remaining, lookup).await {
-                Ok(result) => result.map_err(|e| format!("DNS resolution failed: {e}"))?,
-                Err(_) => return Err("DNS resolution timed out".into()),
+                Ok(result) => result.map_err(|e| {
+                    FetchError::io("ssrf_blocked", format!("DNS resolution failed: {e}"))
+                })?,
+                Err(_) => return Err(FetchError::io("timeout", "DNS resolution timed out")),
             };
             let addrs: Vec<IpAddr> = resolved.map(|sa| sa.ip()).collect();
             if addrs.is_empty() {
-                return Err("DNS resolution returned no addresses".into());
+                return Err(FetchError::io(
+                    "ssrf_blocked",
+                    "DNS resolution returned no addresses",
+                ));
             }
             for ip in &addrs {
                 if is_private_or_loopback(*ip) {
-                    return Err("URL resolves to a private or loopback address".into());
+                    return Err(FetchError::io(
+                        "ssrf_blocked",
+                        "URL resolves to a private or loopback address",
+                    ));
                 }
             }
             let addr = addrs[0];
@@ -199,7 +208,7 @@ pub(crate) async fn resolve_validated_target(
 pub(crate) async fn ssrf_check_with_deadline(
     parsed: &Url,
     deadline: Option<Instant>,
-) -> Result<(), String> {
+) -> Result<(), FetchIoError> {
     resolve_validated_target(parsed, deadline).await.map(|_| ())
 }
 
@@ -250,23 +259,14 @@ pub(crate) async fn fetch_validated_body<F>(
 where
     F: FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder + Send,
 {
-    let target = resolve_validated_target(url, deadline)
-        .await
-        .map_err(|reason| {
-            let status = if reason.contains("budget") || reason.contains("timed out") {
-                "timeout"
-            } else {
-                "ssrf_blocked"
-            };
-            FetchIoError::new(status, reason)
-        })?;
+    let target = resolve_validated_target(url, deadline).await?;
     let client = client_for_target(url, &target);
 
     let effective = deadline_remaining(deadline)
         .map(|remaining| remaining.min(timeout))
         .unwrap_or(timeout);
     if effective.is_zero() {
-        return Err(FetchIoError::new("timeout", "Fetch time budget exhausted"));
+        return Err(FetchError::io("timeout", "Fetch time budget exhausted"));
     }
 
     let mut response = match tokio::time::timeout(
@@ -278,13 +278,13 @@ where
         Ok(Ok(response)) => response,
         Ok(Err(error)) => {
             let status = if error.is_timeout() { "timeout" } else { "network" };
-            return Err(FetchIoError::new(
+            return Err(FetchError::io(
                 status,
                 format!("Request failed: {error}"),
             ));
         }
         Err(_) => {
-            return Err(FetchIoError::new(
+            return Err(FetchError::io(
                 "timeout",
                 "Request timed out",
             ))
@@ -292,7 +292,7 @@ where
     };
 
     if !response.status().is_success() {
-        return Err(FetchIoError::new(
+        return Err(FetchError::io(
             "http",
             format!("HTTP {}", response.status().as_u16()),
         ));

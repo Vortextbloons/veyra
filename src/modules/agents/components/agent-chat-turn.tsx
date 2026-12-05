@@ -28,7 +28,7 @@ export const AgentChatTurn = memo(function AgentChatTurn({
   if (turn.role === "user") {
     return (
       <div className="flex flex-col items-end gap-1">
-        <MessageBubble message={{ id: turn.id, role: "user", content: turn.content, attachments: turn.attachments, skillInvocations: turn.skillInvocations, timestamp: 0 }} isStreaming={false} layout={{ messagesPx: "px-5", messageText: "text-[15px]", userMaxW: "max-w-[85%]", composerText: "text-[14px]", footerPx: "px-4" }} onCopy={() => void navigator.clipboard.writeText(turn.content)} />
+        <MessageBubble message={{ id: turn.id, role: "user", content: turn.content, attachments: turn.attachments, skillInvocations: turn.skillInvocations, timestamp: 0 }} isStreaming={false} onCopy={() => void navigator.clipboard.writeText(turn.content)} />
         {onRetry && turn.skillInvocations && turn.skillInvocations.length > 0 && (
           <button
             type="button"
@@ -50,7 +50,7 @@ export const AgentChatTurn = memo(function AgentChatTurn({
   if (turn.htmlPreview) return <InlineHtmlPreview preview={turn.htmlPreview} />;
 
   if (!isError && !turn.artifact && !turn.interactiveAnswer) {
-    return <MessageBubble message={{ id: turn.id, role: "assistant", content: turn.content, reasoning: turn.reasoning, modelId: turn.model, timestamp: 0 }} isStreaming={turn.pending === true || isStreaming} layout={{ messagesPx: "px-5", messageText: "text-[15px]", userMaxW: "max-w-[85%]", composerText: "text-[14px]", footerPx: "px-4" }} onCopy={() => void navigator.clipboard.writeText(turn.content)} />;
+    return <MessageBubble message={{ id: turn.id, role: "assistant", content: turn.content, reasoning: turn.reasoning, modelId: turn.model, timestamp: 0 }} isStreaming={turn.pending === true || isStreaming} onCopy={() => void navigator.clipboard.writeText(turn.content)} />;
   }
 
   const modelShortId = turn.model?.split("/").pop()?.trim() || "";

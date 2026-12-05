@@ -1,5 +1,5 @@
 import { ProjectPicker } from "@/modules/projects/components/project-picker";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Check,
   Eye,
@@ -11,7 +11,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { resolveComposerAction } from "@/modules/chat/composer-action";
+import { resolveComposerAction, type ComposerAction } from "@/modules/chat/composer-action";
 import {
   fileToAttachment,
   formatFileSize,
@@ -34,10 +34,17 @@ import type { SkillRecord } from "@/modules/extensions/extension-types";
 import { useAgentStore } from "@/modules/agents/agent-store";
 import { PermissionModeControl } from "@/modules/permissions/components/permission-mode-control";
 import { useProjectStore } from "@/modules/projects/project-store";
-import { useClickOutside } from "@/hooks/use-click-outside";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useChatStore } from "@/stores/chat-store";
 import { invoke } from "@tauri-apps/api/core";
+
+const SEND_LABEL: Record<ComposerAction, string> = {
+  send: "Send",
+  steer: "Steer response",
+  stop: "Stop response",
+  "save-edit": "Save edit",
+  busy: "Send",
+};
 
 type FileAttachmentPreviewProps = {
   attachment: MessageAttachment;
@@ -142,7 +149,7 @@ export function MessageAttachmentsPreview({
   );
 }
 
-export function IconButton({
+function IconButton({
   children,
   className,
   ...props
@@ -154,6 +161,105 @@ export function IconButton({
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * Seeds the draft from a suggested prompt or an edited message once the
+ * textarea is mounted, then places the caret at the end.
+ */
+function usePrefill(
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
+  setValue: (value: string) => void,
+  {
+    suggestedPrompt,
+    editMessageId,
+    editInitialValue,
+    isEditMode,
+  }: {
+    suggestedPrompt?: string;
+    editMessageId?: string | null;
+    editInitialValue?: string;
+    isEditMode: boolean;
+  },
+) {
+  useEffect(() => {
+    const prefill = isEditMode
+      ? editMessageId && editInitialValue != null ? editInitialValue : null
+      : suggestedPrompt;
+    if (!prefill) return;
+    const timer = window.setTimeout(() => {
+      setValue(prefill);
+      textareaRef.current?.focus();
+      if (!isEditMode) textareaRef.current?.setSelectionRange(prefill.length, prefill.length);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isEditMode, suggestedPrompt, editMessageId, editInitialValue, setValue, textareaRef]);
+}
+
+type SkillPickerProps = {
+  skills: SkillRecord[];
+  availableCount: number;
+  highlightedIndex: number;
+  selectedSkillIds: string[];
+  modelInvocationDefault: boolean;
+  onSelect: (skill: SkillRecord) => void;
+  onManage: () => void;
+  onHighlight: (index: number) => void;
+};
+
+function SkillPicker({
+  skills,
+  availableCount,
+  highlightedIndex,
+  selectedSkillIds,
+  modelInvocationDefault,
+  onSelect,
+  onManage,
+  onHighlight,
+}: SkillPickerProps) {
+  return (
+    <div id="skill-picker-listbox" role="listbox" aria-label="Skills" className="absolute bottom-full left-3 z-50 mb-2 max-h-72 w-[min(26rem,calc(100%-1.5rem))] overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 shadow-xl shadow-black/40">
+      <p className="px-2 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--color-text-dim)]">Use a Skill for this message</p>
+      {skills.length === 0 ? (
+        <p className="px-2 py-3 text-[11px] text-[var(--color-text-dim)]">
+          {availableCount === 0
+            ? "No Skills yet. Create one in the library."
+            : "No matching Skills."}
+        </p>
+      ) : skills.map((skill, index) => (
+        <button
+          key={skill.id}
+          type="button"
+          role="option"
+          aria-selected={index === highlightedIndex}
+          onMouseDown={(event) => event.preventDefault()}
+          onMouseEnter={() => onHighlight(index)}
+          onClick={() => onSelect(skill)}
+          className={`w-full rounded-lg px-2 py-2 text-left ${index === highlightedIndex ? "bg-accent-tint" : "hover:bg-white/5"}`}
+        >
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-[11.5px] font-medium text-white">{skill.name}</span>
+            {selectedSkillIds.includes(skill.id) && <Check className="size-3 shrink-0 text-emerald-400" aria-label="Already applied" />}
+            {isModelInvocable(skill, modelInvocationDefault) && (
+              <span className="shrink-0 rounded border border-violet-400/25 px-1 py-px text-[9.5px] text-violet-200" title="The model may also pick this Skill on its own">
+                model
+              </span>
+            )}
+          </span>
+          <span className="line-clamp-2 text-[10px] leading-snug text-[var(--color-text-dim)]">{skill.description || "Applies this Skill to one message"}</span>
+        </button>
+      ))}
+      <button
+        type="button"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={onManage}
+        className="mt-1 flex w-full items-center gap-2 rounded-lg border-t border-[var(--color-border)] px-2 py-2 text-left text-[11px] font-medium text-[var(--color-focus)] transition-colors hover:bg-white/5"
+      >
+        <Settings2 className="size-3.5 shrink-0" />
+        Manage skills
+      </button>
+    </div>
   );
 }
 
@@ -212,7 +318,6 @@ export function Composer({
   const [highlightedSkillIndex, setHighlightedSkillIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const optionsRef = useRef<HTMLDivElement>(null);
   const defaultReasoningLevel = useSettingsStore((s) => s.reasoningLevel);
   const reasoningLevelByModel = useSettingsStore((s) => s.reasoningLevelByModel);
   const setModelReasoningLevel = useSettingsStore((s) => s.setModelReasoningLevel);
@@ -245,9 +350,8 @@ export function Composer({
     ? []
     : availableSkills.filter((skill) => skill.name.toLowerCase().includes(skillMenuQuery.toLowerCase()) || skill.slug.includes(skillMenuQuery.toLowerCase()));
 
-  useClickOutside(optionsRef, optionsOpen, () => setOptionsOpen(false));
-
   const isEditMode = Boolean(editMessageId);
+  usePrefill(textareaRef, setValue, { suggestedPrompt, editMessageId, editInitialValue, isEditMode });
 
   /** Opens the picker when the caret sits inside a bare `/word` at line start. */
   const updateSkillMenu = (textarea: HTMLTextAreaElement) => {
@@ -331,16 +435,6 @@ export function Composer({
   }, [busy, onStop]);
 
   useEffect(() => {
-    if (!suggestedPrompt || isEditMode) return;
-    const timer = window.setTimeout(() => {
-      setValue(suggestedPrompt);
-      textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(suggestedPrompt.length, suggestedPrompt.length);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [isEditMode, suggestedPrompt]);
-
-  useEffect(() => {
     if (!disabled) textareaRef.current?.focus();
   }, [disabled]);
 
@@ -363,16 +457,6 @@ export function Composer({
   }, [value]);
 
   useEffect(() => {
-    if (editMessageId && editInitialValue != null) {
-      const timer = window.setTimeout(() => {
-        setValue(editInitialValue);
-        textareaRef.current?.focus();
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
-  }, [editMessageId, editInitialValue]);
-
-  useEffect(() => {
     const insert = (event: Event) => {
       const text = (event as CustomEvent<{ text?: string }>).detail?.text?.trim();
       if (!text || isEditMode) return;
@@ -383,13 +467,11 @@ export function Composer({
     return () => window.removeEventListener("veyra:insert-composer-text", insert);
   }, [isEditMode]);
 
-  const activeAttachments = attachments;
-  const activeAttachError = attachError;
   const isInputBlocked = Boolean(disabled || (busy && !onSteer) || sendingSteer);
   // The accent glow is an invitation for the first message only.
   const awaitingFirstMessage = !activeSession || activeSession.events.length === 0;
 
-  const hasComposerInput = value.trim().length > 0 || activeAttachments.length > 0;
+  const hasComposerInput = value.trim().length > 0 || attachments.length > 0;
   // Only text can steer a running response; attachments must wait for it to end.
   const hasComposerText = value.trim().length > 0;
   // While a response runs, an empty composer turns the submit button into Stop
@@ -406,19 +488,13 @@ export function Composer({
   const canSend = composerAction === "stop"
     || (composerAction !== "busy" && hasComposerInput && !isInputBlocked && !extractingFile);
 
-  const sendLabel = composerAction === "stop"
-    ? "Stop response"
-    : composerAction === "steer"
-      ? "Steer response"
-      : isEditMode
-        ? "Save edit"
-        : "Send";
+  const sendLabel = SEND_LABEL[composerAction];
 
   const handleSend = () => {
     const text = value.trim();
-    if ((!text && activeAttachments.length === 0) || isInputBlocked || extractingFile) return;
+    if ((!text && attachments.length === 0) || isInputBlocked || extractingFile) return;
     if (busy && onSteer) {
-      if (activeAttachments.length) { setAttachError("Send steering as text. Attach files after this response finishes."); return; }
+      if (attachments.length) { setAttachError("Send steering as text. Attach files after this response finishes."); return; }
       setSendingSteer(true);
       void onSteer(text).then(() => { setValue(""); setAttachError(null); })
         .catch((error: unknown) => setAttachError(String(error)))
@@ -433,9 +509,9 @@ export function Composer({
       textareaRef.current?.focus();
       return;
     }
-    if (!text && activeAttachments.length === 0) return;
+    if (!text && attachments.length === 0) return;
 
-    const hasImageAttachments = activeAttachments.some((a) => a.fileType === "image");
+    const hasImageAttachments = attachments.some((a) => a.fileType === "image");
     if (hasImageAttachments && !supportsImages) {
       setAttachError("Images require a vision model. Select a vision model or remove images.");
       return;
@@ -443,7 +519,7 @@ export function Composer({
 
     onSend?.(
       text,
-      activeAttachments.length > 0 ? activeAttachments : undefined,
+      attachments.length > 0 ? attachments : undefined,
     );
     // The one-request Skills are cleared by the store once the request is
     // recorded; clearing here keeps the chips from flashing as still applied.
@@ -458,8 +534,8 @@ export function Composer({
     if (!files?.length) return;
     setAttachError(null);
 
-    const currentImages = activeAttachments.filter((a) => a.fileType === "image").length;
-    const remaining = MAX_FILE_ATTACHMENTS - activeAttachments.length;
+    const currentImages = attachments.filter((a) => a.fileType === "image").length;
+    const remaining = MAX_FILE_ATTACHMENTS - attachments.length;
 
     if (remaining <= 0) {
       setAttachError(`You can attach up to ${MAX_FILE_ATTACHMENTS} files total.`);
@@ -582,9 +658,9 @@ export function Composer({
           className="hidden"
           onChange={(e) => void handleFilesSelected(e.target.files)}
         />
-        {activeAttachments.length > 0 && (
+        {attachments.length > 0 && (
           <MessageAttachmentsPreview
-            attachments={activeAttachments}
+            attachments={attachments}
             onRemove={(id) =>
               setAttachments((current) => current.filter((item) => item.id !== id))
             }
@@ -597,8 +673,8 @@ export function Composer({
             Extracting {extractingFile}...
           </div>
         )}
-        {activeAttachError && (
-          <p className="whitespace-pre-wrap px-2 text-[11.5px] text-amber-300">{activeAttachError}</p>
+        {attachError && (
+          <p className="whitespace-pre-wrap px-2 text-[11.5px] text-amber-300">{attachError}</p>
         )}
         {!isEditMode && (
           <SkillChipRow
@@ -612,47 +688,16 @@ export function Composer({
         )}
         <div className="relative">
           {!isEditMode && skillMenuQuery !== null && (
-            <div id="skill-picker-listbox" role="listbox" aria-label="Skills" className="absolute bottom-full left-3 z-50 mb-2 max-h-72 w-[min(26rem,calc(100%-1.5rem))] overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 shadow-xl shadow-black/40">
-              <p className="px-2 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--color-text-dim)]">Use a Skill for this message</p>
-              {matchingSkills.length === 0 ? (
-                <p className="px-2 py-3 text-[11px] text-[var(--color-text-dim)]">
-                  {availableSkills.length === 0
-                    ? "No Skills yet. Create one in the library."
-                    : "No matching Skills."}
-                </p>
-              ) : matchingSkills.map((skill, index) => (
-                <button
-                  key={skill.id}
-                  type="button"
-                  role="option"
-                  aria-selected={index === highlightedSkillIndex}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onMouseEnter={() => setHighlightedSkillIndex(index)}
-                  onClick={() => selectSkill(skill)}
-                  className={`w-full rounded-lg px-2 py-2 text-left ${index === highlightedSkillIndex ? "bg-accent-tint" : "hover:bg-white/5"}`}
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span className="truncate text-[11.5px] font-medium text-white">{skill.name}</span>
-                    {selectedSkillIds.includes(skill.id) && <Check className="size-3 shrink-0 text-emerald-400" aria-label="Already applied" />}
-                    {isModelInvocable(skill, modelInvocationDefault) && (
-                      <span className="shrink-0 rounded border border-violet-400/25 px-1 py-px text-[9.5px] text-violet-200" title="The model may also pick this Skill on its own">
-                        model
-                      </span>
-                    )}
-                  </span>
-                  <span className="line-clamp-2 text-[10px] leading-snug text-[var(--color-text-dim)]">{skill.description || "Applies this Skill to one message"}</span>
-                </button>
-              ))}
-              <button
-                type="button"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={manageSkills}
-                className="mt-1 flex w-full items-center gap-2 rounded-lg border-t border-[var(--color-border)] px-2 py-2 text-left text-[11px] font-medium text-[var(--color-focus)] transition-colors hover:bg-white/5"
-              >
-                <Settings2 className="size-3.5 shrink-0" />
-                Manage skills
-              </button>
-            </div>
+            <SkillPicker
+              skills={matchingSkills}
+              availableCount={availableSkills.length}
+              highlightedIndex={highlightedSkillIndex}
+              selectedSkillIds={selectedSkillIds}
+              modelInvocationDefault={modelInvocationDefault}
+              onSelect={selectSkill}
+              onManage={manageSkills}
+              onHighlight={setHighlightedSkillIndex}
+            />
           )}
           <textarea
             ref={textareaRef}
@@ -708,25 +753,23 @@ export function Composer({
                 />
                 {contextIndicator}
                 <PermissionModeControl sessionId={conversationId} />
-                <div ref={optionsRef} className="relative">
-                  <IconButton
-                    aria-label="Chat options"
-                    title="This chat"
-                    onClick={() => setOptionsOpen((open) => !open)}
-                  >
-                    <SlidersHorizontal className="size-3.5" />
-                  </IconButton>
-                  <ChatOptionsMenu
-                    open={optionsOpen}
-                    onClose={() => setOptionsOpen(false)}
-                    sessionId={conversationId}
-                    streaming={busy}
-                    webSearchEnabled={webSearchEnabled}
-                    onWebSearchChange={onWebSearchChange}
-                    webSearchDisabled={webSearchDisabled}
-                    webSearchDisabledReason={webSearchDisabledReason}
-                  />
-                </div>
+                <IconButton
+                  aria-label="Chat options"
+                  title="This chat"
+                  onClick={() => setOptionsOpen((open) => !open)}
+                >
+                  <SlidersHorizontal className="size-3.5" />
+                </IconButton>
+                <ChatOptionsMenu
+                  open={optionsOpen}
+                  onClose={() => setOptionsOpen(false)}
+                  sessionId={conversationId}
+                  streaming={busy}
+                  webSearchEnabled={webSearchEnabled}
+                  onWebSearchChange={onWebSearchChange}
+                  webSearchDisabled={webSearchDisabled}
+                  webSearchDisabledReason={webSearchDisabledReason}
+                />
               </>
             )}
             <button
@@ -743,7 +786,7 @@ export function Composer({
                 <Square className="size-3.5 fill-current" />
               ) : sendingSteer || composerAction === "busy" ? (
                 <Loader2 className="size-4 animate-spin" />
-              ) : isEditMode ? (
+              ) : composerAction === "save-edit" ? (
                 <Check className="size-4" />
               ) : (
                 <ArrowUp className="size-5" />

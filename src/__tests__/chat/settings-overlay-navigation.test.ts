@@ -32,4 +32,18 @@ describe("settings overlay navigation", () => {
     const merged = merge?.({ activeNav: "settings" }, useSettingsStore.getState());
     expect(merged?.activeNav).toBe("chat");
   });
+
+  it("persists every state field without an allowlist", () => {
+    const state = useSettingsStore.getState();
+    const partialize = useSettingsStore.persist.getOptions().partialize;
+    const persisted = partialize?.(state) as unknown as Record<string, unknown>;
+    const serialized = JSON.parse(JSON.stringify(persisted)) as Record<string, unknown>;
+    const stateKeys = Object.keys(state).filter(
+      (key) => typeof (state as Record<string, unknown>)[key] !== "function",
+    );
+
+    expect(Object.keys(serialized).sort()).toEqual(stateKeys.sort());
+    expect(serialized.activeNav).toBe("chat");
+    expect(serialized.settingsSection).toBe("main");
+  });
 });

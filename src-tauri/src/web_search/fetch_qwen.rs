@@ -3,25 +3,13 @@ use crate::web_search::fetch_html::{
     extract_text_from_html_body, strip_html_to_text_with_deadline,
 };
 use crate::web_search::fetch_security::fetch_validated_body;
-use crate::web_search::fetch_types::{FetchedPage, FetchRequest, MIN_CONTENT_CHARS, YOUTUBE_CACHE_TTL_SECS};
+use crate::web_search::fetch_types::{
+    FetchedPage, FetchRequest, QwenError, MIN_CONTENT_CHARS, YOUTUBE_CACHE_TTL_SECS,
+};
 use crate::web_search::fetch_utils::{
-    is_cancelled, transient_error_page, truncate_at_sentence_boundary, FetchIoError,
+    is_cancelled, transient_error_page, truncate_at_sentence_boundary,
 };
 use std::time::{Duration, Instant};
-
-struct QwenError {
-    status: &'static str,
-    reason: String,
-}
-
-impl QwenError {
-    fn from_io(error: FetchIoError, context: &str) -> Self {
-        Self {
-            status: error.status,
-            reason: format!("{context}: {}", error.reason),
-        }
-    }
-}
 
 pub(crate) fn is_qwen_ai_blog_url(parsed: &url::Url) -> bool {
     let host = parsed
@@ -78,14 +66,8 @@ fn random_request_id() -> String {
 async fn parse_json_body(bytes: Vec<u8>, context: &str) -> Result<serde_json::Value, QwenError> {
     tauri::async_runtime::spawn_blocking(move || serde_json::from_slice::<serde_json::Value>(&bytes))
         .await
-        .map_err(|e| QwenError {
-            status: "extraction",
-            reason: format!("{context} task failed: {e}"),
-        })?
-        .map_err(|e| QwenError {
-            status: "extraction",
-            reason: format!("{context} JSON parse failed: {e}"),
-        })
+        .map_err(|e| QwenError::io("extraction", format!("{context} task failed: {e}")))?
+        .map_err(|e| QwenError::io("extraction", format!("{context} JSON parse failed: {e}")))
 }
 
 async fn fetch_qwen_v2_article(
@@ -98,24 +80,19 @@ async fn fetch_qwen_v2_article(
         "https://qwen.ai/api/v2/article/?language=en-US&path={}&type=qwen_ai",
         url::form_urlencoded::byte_serialize(article_id.as_bytes()).collect::<String>()
     );
-    let parsed = url::Url::parse(&api_url).map_err(|e| QwenError {
-        status: "invalid_url",
-        reason: e.to_string(),
-    })?;
+    let parsed = url::Url::parse(&api_url)
+        .map_err(|e| QwenError::io("invalid_url", e.to_string()))?;
     let bytes = fetch_validated_body(&parsed, deadline, timeout, reqwest::Method::GET, |r| {
         r.header("Accept", "application/json")
             .header("X-Request-Id", request_id)
     })
     .await
-    .map_err(|e| QwenError::from_io(e, "Qwen article API request failed"))?;
+    .map_err(|e| e.with_context("Qwen article API request failed"))?;
 
     let payload = parse_json_body(bytes, "Qwen article API").await?;
     let data = payload
         .get("data")
-        .ok_or_else(|| QwenError {
-            status: "extraction",
-            reason: "Qwen article API missing data".into(),
-        })?;
+        .ok_or_else(|| QwenError::io("extraction", "Qwen article API missing data"))?;
     let title = data
         .get("title")
         .and_then(|v| v.as_str())
@@ -130,10 +107,10 @@ async fn fetch_qwen_v2_article(
         .to_string();
 
     if content.len() < MIN_CONTENT_CHARS {
-        return Err(QwenError {
-            status: "extraction",
-            reason: "Qwen article API returned empty content".into(),
-        });
+        return Err(QwenError::io(
+            "extraction",
+            "Qwen article API returned empty content",
+        ));
     }
 
     Ok((title, content))
@@ -149,29 +126,23 @@ async fn fetch_qwen_page_config_article(
         "https://qwen.ai/api/page_config?id={}&code=research.research-list",
         url::form_urlencoded::byte_serialize(article_id.as_bytes()).collect::<String>()
     );
-    let parsed = url::Url::parse(&api_url).map_err(|e| QwenError {
-        status: "invalid_url",
-        reason: e.to_string(),
-    })?;
+    let parsed = url::Url::parse(&api_url)
+        .map_err(|e| QwenError::io("invalid_url", e.to_string()))?;
     let bytes = fetch_validated_body(&parsed, deadline, timeout, reqwest::Method::GET, |r| {
         r.header("Accept", "application/json")
             .header("X-Request-Id", request_id)
     })
     .await
-    .map_err(|e| QwenError::from_io(e, "Qwen page_config request failed"))?;
+    .map_err(|e| e.with_context("Qwen page_config request failed"))?;
 
     let items = parse_json_body(bytes, "Qwen page_config").await?;
-    let items = items.as_array().ok_or_else(|| QwenError {
-        status: "extraction",
-        reason: "Qwen page_config returned unexpected JSON".into(),
-    })?;
+    let items = items
+        .as_array()
+        .ok_or_else(|| QwenError::io("extraction", "Qwen page_config returned unexpected JSON"))?;
     let item = items
         .iter()
         .find(|entry| entry.get("id").and_then(|v| v.as_str()) == Some(article_id))
-        .ok_or_else(|| QwenError {
-            status: "extraction",
-            reason: "Article not found in Qwen research list".into(),
-        })?;
+        .ok_or_else(|| QwenError::io("extraction", "Article not found in Qwen research list"))?;
 
     let title = item
         .get("title")
@@ -202,15 +173,17 @@ async fn fetch_qwen_page_config_article(
         parts.join("\n\n").trim().to_string()
     })
     .await
-    .map_err(|e| QwenError {
-        status: "extraction",
-        reason: format!("Qwen page_config extraction task failed: {e}"),
+    .map_err(|e| {
+        QwenError::io(
+            "extraction",
+            format!("Qwen page_config extraction task failed: {e}"),
+        )
     })?;
     if content.len() < MIN_CONTENT_CHARS {
-        return Err(QwenError {
-            status: "extraction",
-            reason: "Qwen page_config article content is too short".into(),
-        });
+        return Err(QwenError::io(
+            "extraction",
+            "Qwen page_config article content is too short",
+        ));
     }
 
     Ok((title, content))
@@ -225,10 +198,7 @@ async fn fetch_qwen_ai_blog_article(
     timeout: Duration,
 ) -> Result<(String, String), QwenError> {
     if is_cancelled(deadline) {
-        return Err(QwenError {
-            status: "timeout",
-            reason: "Fetch time budget exhausted".into(),
-        });
+        return Err(QwenError::io("timeout", "Fetch time budget exhausted"));
     }
 
     let variants = qwen_article_id_variants(article_id);
@@ -244,19 +214,16 @@ async fn fetch_qwen_ai_blog_article(
         });
     }
 
-    let mut last_err = QwenError {
-        status: "extraction",
-        reason: "No Qwen article API candidates".into(),
-    };
+    let mut last_err = QwenError::io("extraction", "No Qwen article API candidates");
     while let Some(joined) = tasks.join_next().await {
         match joined {
             Ok(Ok(result)) => return Ok(result),
             Ok(Err(error)) => last_err = error,
             Err(error) => {
-                last_err = QwenError {
-                    status: "extraction",
-                    reason: format!("Qwen candidate task failed: {error}"),
-                }
+                last_err = QwenError::io(
+                    "extraction",
+                    format!("Qwen candidate task failed: {error}"),
+                )
             }
         }
     }

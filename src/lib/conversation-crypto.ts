@@ -30,8 +30,79 @@ export function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
+/**
+ * One AES-GCM envelope implementation for every Veyra snapshot. The AAD label
+ * keeps each snapshot family in its own authenticated namespace; the wire
+ * format (`version`, `revision`, `iv`, `data`) is intentionally unchanged.
+ */
+export function createSnapshotCipher(aadLabel: string) {
+  let lastRevision = 0;
+
+  function additionalData(revision: number): ArrayBuffer {
+    return toArrayBuffer(new TextEncoder().encode(`${aadLabel}${revision}`));
+  }
+
+  function algorithm(revision: number, iv: Uint8Array): AesGcmParams {
+    return { name: "AES-GCM", iv: toArrayBuffer(iv), additionalData: additionalData(revision) };
+  }
+
+  return {
+    bytesToBase64,
+    base64ToBytes,
+    toArrayBuffer,
+    additionalData,
+
+    importKey(
+      keyBytes: ArrayBuffer,
+      usages: KeyUsage[] = ["encrypt", "decrypt"],
+    ): Promise<CryptoKey> {
+      return importConversationKey(keyBytes, usages);
+    },
+
+    nextRevision(): number {
+      lastRevision = Math.max(Date.now(), lastRevision + 1);
+      return lastRevision;
+    },
+
+    observeRevision(revision: number): void {
+      lastRevision = Math.max(lastRevision, revision);
+    },
+
+    async encrypt<T>(
+      value: T,
+      key: CryptoKey,
+      revision: number,
+      version = ENCRYPTION_VERSION,
+    ): Promise<string> {
+      const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+      const encrypted = await crypto.subtle.encrypt(
+        algorithm(revision, iv),
+        key,
+        toArrayBuffer(new TextEncoder().encode(JSON.stringify(value))),
+      );
+      return JSON.stringify({
+        version,
+        revision,
+        iv: bytesToBase64(iv),
+        data: bytesToBase64(new Uint8Array(encrypted)),
+      } satisfies EncryptedSnapshot);
+    },
+
+    async decrypt(snapshot: EncryptedSnapshot, key: CryptoKey): Promise<ArrayBuffer> {
+      const iv = base64ToBytes(snapshot.iv);
+      return crypto.subtle.decrypt(
+        algorithm(snapshot.revision ?? 0, iv),
+        key,
+        toArrayBuffer(base64ToBytes(snapshot.data)),
+      );
+    },
+  };
+}
+
+const conversationCipher = createSnapshotCipher("veyra-conversations-v2:");
+
 function snapshotAdditionalData(revision: number): ArrayBuffer {
-  return toArrayBuffer(new TextEncoder().encode(`veyra-conversations-v2:${revision}`));
+  return conversationCipher.additionalData(revision);
 }
 
 export async function importConversationKey(
@@ -100,21 +171,5 @@ export async function encryptConversationsPayload(
   key: CryptoKey,
   revision: number,
 ): Promise<string> {
-  const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
-  const encrypted = await crypto.subtle.encrypt(
-    {
-      name: "AES-GCM",
-      iv,
-      additionalData: snapshotAdditionalData(revision),
-    },
-    key,
-    toArrayBuffer(new TextEncoder().encode(JSON.stringify(conversations))),
-  );
-
-  return JSON.stringify({
-    version: ENCRYPTION_VERSION,
-    revision,
-    iv: bytesToBase64(iv),
-    data: bytesToBase64(new Uint8Array(encrypted)),
-  } satisfies EncryptedSnapshot);
+  return conversationCipher.encrypt(conversations, key, revision, ENCRYPTION_VERSION);
 }

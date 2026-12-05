@@ -14,7 +14,7 @@ import {
 import {
   inspectLmStudioReasoning,
   invalidateLmStudioReasoningCache,
-} from "@/lib/providers/lm-studio-reasoning";
+} from "@/lib/lm-studio-reasoning";
 
 function hasTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;

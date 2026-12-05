@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildOpenAiChatBody, processOpenAiStreamData } from "@/lib/lm-studio-openai";
-import type { OpenAiStreamState } from "@/lib/lm-studio-types";
+import { buildOpenAiChatBody, processOpenAiStreamData } from "@/lib/lm-studio-chat";
+import type { OpenAiStreamState } from "@/lib/lm-studio-client";
 
 function makeState(): OpenAiStreamState {
   return {

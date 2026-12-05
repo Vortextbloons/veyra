@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { updateActionDisabled, updateActionLabel } from "@/lib/update-action";
-import type { UpdateActionState } from "@/lib/update-action";
+import {
+  updateActionDisabled,
+  updateActionLabel,
+  type UpdateActionState,
+} from "@/lib/settings-derived";
 
 const base: UpdateActionState = {
   installing: false,

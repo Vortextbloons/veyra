@@ -1,23 +1,27 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createLiveDecodeMeter, useLiveDecodeSpeed } from "@/modules/agents/live-decode-speed";
 
-it("publishes at most four times per second and clears the estimate between calls", () => {
+it("uses a one-second sample and drops to zero when the stream stalls", () => {
+  vi.useFakeTimers();
   const meter = createLiveDecodeMeter("test-session");
   const rate = () => useLiveDecodeSpeed.getState()["test-session"];
   try {
-    meter.sample("x".repeat(50), 100, 200);
+    meter.sample("x".repeat(50));
+    meter.sample("x".repeat(75));
     expect(rate()).toBeUndefined();
-    meter.sample("x".repeat(75), 100, 350);
-    expect(rate()).toBe(100);
-    meter.sample("x".repeat(100), 100, 400);
-    expect(rate()).toBe(100);
-    meter.sample("x".repeat(75), 100, 600);
-    expect(rate()).toBe(120);
+    vi.advanceTimersByTime(1000);
+    expect(rate()).toBe(25);
+    meter.sample("12345");
+    vi.advanceTimersByTime(1000);
+    expect(rate()).toBe(1);
+    vi.advanceTimersByTime(1000);
+    expect(rate()).toBeUndefined();
+    meter.sample("12345");
     meter.reset();
+    vi.advanceTimersByTime(1000);
     expect(rate()).toBeUndefined();
-    meter.sample("x".repeat(50), 1000, 1250);
-    expect(rate()).toBe(40);
   } finally {
     meter.reset();
+    vi.useRealTimers();
   }
 });

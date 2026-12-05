@@ -1,5 +1,9 @@
 import { useConnectivity } from "@/lib/connectivity/useConnectivity";
-import type { WebSearchSpeedPreset } from "@/stores/slices/web-search-slice";
+import {
+  applyResultStyle,
+  getResultStyle,
+  type SearchResultStyle,
+} from "@/lib/settings-derived";
 import { useWebSearchSettings } from "./hooks/use-web-search-settings";
 import { AdvancedSearchParameters } from "./sections/search-parameters-section";
 import { AdvancedSourcesCard } from "./sections/advanced-search-bundle-section";
@@ -11,26 +15,6 @@ import {
   SettingsChoiceCards,
   SettingsPanel,
 } from "./settings-ui";
-
-/** The two standard result choices, mapped onto the existing search flags. */
-type SearchResultStyle = "quick" | "read";
-
-function getResultStyle(
-  speedPreset: WebSearchSpeedPreset,
-  fetchEnabled: boolean,
-): SearchResultStyle {
-  // The saved fast preset and snippets-only normal mode both read as Quick
-  // results until the user picks a style; selecting one writes the full preset.
-  return speedPreset === "fast" || !fetchEnabled ? "quick" : "read";
-}
-
-function applyResultStyle(
-  style: SearchResultStyle,
-): { speedPreset: WebSearchSpeedPreset; fetchEnabled: boolean } {
-  return style === "quick"
-    ? { speedPreset: "fast", fetchEnabled: false }
-    : { speedPreset: "normal", fetchEnabled: true };
-}
 
 const RESULT_STYLES: { id: SearchResultStyle; label: string; description: string }[] = [
   {

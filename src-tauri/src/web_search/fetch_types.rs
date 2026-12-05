@@ -17,8 +17,50 @@ pub struct FetchedPage {
 }
 
 pub const USER_AGENT: &str =
-    "Mozilla/5.0 (compatible; Veyra/0.1; +https://github.com/anomalyco/veyra)";
+    "Veyra/0.2 (+https://github.com/Vortextbloons/veyra; desktop research assistant)";
 pub const MAX_BODY_BYTES: usize = 25_000_000;
+
+/// One error shape for every web-fetch layer. The narrower names below are
+/// aliases so call sites keep their domain wording while sharing the status,
+/// retryability and Retry-After plumbing.
+#[derive(Debug, Clone)]
+pub(crate) struct FetchError {
+    pub status: &'static str,
+    pub reason: String,
+    pub retryable: bool,
+    pub retry_after: Option<Duration>,
+}
+
+impl FetchError {
+    pub(crate) fn new(
+        status: &'static str,
+        reason: impl Into<String>,
+        retryable: bool,
+    ) -> Self {
+        Self {
+            status,
+            reason: reason.into(),
+            retryable,
+            retry_after: None,
+        }
+    }
+
+    /// I/O errors are only worth retrying when the failure was a network blip.
+    pub(crate) fn io(status: &'static str, reason: impl Into<String>) -> Self {
+        Self::new(status, reason, status == "network")
+    }
+
+    /// Prefix a lower-level failure without changing its status or retry policy.
+    pub(crate) fn with_context(mut self, context: &str) -> Self {
+        self.reason = format!("{context}: {}", self.reason);
+        self
+    }
+}
+
+pub(crate) type FetchIoError = FetchError;
+pub(crate) type FetchFailure = FetchError;
+pub(crate) type YoutubeError = FetchError;
+pub(crate) type QwenError = FetchError;
 pub const MIN_CONTENT_CHARS: usize = 200;
 
 pub static FETCH_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {

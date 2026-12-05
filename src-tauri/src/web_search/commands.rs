@@ -1,6 +1,5 @@
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -8,22 +7,21 @@ use std::time::{Duration, Instant};
 use tokio::time::sleep;
 
 use crate::connectivity::commands::ensure_network_access;
-use crate::web_search::fetch_utils::byte_index_at_char_limit;
+use crate::web_search::fetch_types::USER_AGENT;
+use crate::web_search::fetch_utils::{
+    backoff, byte_index_at_char_limit, retry_after, TtlCache, MAX_RETRY_DELAY,
+};
 
 const MAX_SEARCH_RESULTS: usize = 10;
 const DIRECT_SEARCH_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const ARXIV_MIN_INTERVAL: Duration = Duration::from_secs(3);
 const WIKIPEDIA_MIN_INTERVAL: Duration = Duration::from_millis(900);
 const DIRECT_SEARCH_MAX_RETRIES: u32 = 4;
-/// A server-supplied Retry-After must not pin a Tauri task for minutes/hours.
-const MAX_RETRY_DELAY: Duration = Duration::from_secs(1);
 /// Wall-clock budget for a whole direct-source search, including retries.
 const DIRECT_SEARCH_TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Keep a small slice of the budget for the next request instead of sleeping it away.
 const MIN_REQUEST_BUDGET: Duration = Duration::from_millis(100);
 const WIKIPEDIA_SNIPPET_CHARS: usize = 240;
-const VEYRA_USER_AGENT: &str =
-    "Veyra/0.2 (+https://github.com/Vortextbloons/veyra; desktop research assistant)";
 
 struct ProviderRateState {
     last_arxiv: Option<Instant>,
@@ -31,7 +29,6 @@ struct ProviderRateState {
 }
 
 type CacheKey = (String, usize);
-type SearchCache<T> = parking_lot::Mutex<HashMap<CacheKey, (T, Instant)>>;
 
 static DIRECT_SOURCE_RATE: LazyLock<Mutex<ProviderRateState>> = LazyLock::new(|| {
     Mutex::new(ProviderRateState {
@@ -40,11 +37,11 @@ static DIRECT_SOURCE_RATE: LazyLock<Mutex<ProviderRateState>> = LazyLock::new(||
     })
 });
 
-static ARXIV_CACHE: LazyLock<SearchCache<ArxivSearchResponse>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static ARXIV_CACHE: LazyLock<TtlCache<CacheKey, ArxivSearchResponse>> =
+    LazyLock::new(|| TtlCache::new(DIRECT_SEARCH_CACHE_TTL));
 
-static WIKIPEDIA_CACHE: LazyLock<SearchCache<WikipediaSearchResponse>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static WIKIPEDIA_CACHE: LazyLock<TtlCache<CacheKey, WikipediaSearchResponse>> =
+    LazyLock::new(|| TtlCache::new(DIRECT_SEARCH_CACHE_TTL));
 
 async fn throttle_direct_source(provider: &str, min_interval: Duration) {
     let wait = {
@@ -76,32 +73,6 @@ fn normalize_direct_query(query: &str) -> String {
 
 fn cache_key(query: &str, limit: usize) -> (String, usize) {
     (query.to_lowercase(), limit)
-}
-
-fn read_cache<T: Clone>(map: &SearchCache<T>, key: &CacheKey) -> Option<T> {
-    let guard = map.lock();
-    guard.get(key).and_then(|(value, fetched_at)| {
-        if fetched_at.elapsed() <= DIRECT_SEARCH_CACHE_TTL {
-            Some(value.clone())
-        } else {
-            None
-        }
-    })
-}
-
-fn write_cache<T: Clone>(map: &SearchCache<T>, key: CacheKey, value: T) {
-    let mut guard = map.lock();
-    guard.retain(|_, (_, fetched_at)| fetched_at.elapsed() <= DIRECT_SEARCH_CACHE_TTL);
-    if guard.len() > 128 {
-        guard.clear();
-    }
-    guard.insert(key, (value, Instant::now()));
-}
-
-fn retry_delay(attempt: u32, retry_after: Option<Duration>) -> Duration {
-    retry_after
-        .unwrap_or_else(|| Duration::from_millis(250u64 << attempt.min(3)))
-        .min(MAX_RETRY_DELAY)
 }
 
 /// Clamp a backoff so it cannot consume the budget reserved for the next try.
@@ -137,45 +108,30 @@ async fn get_with_retry(
                 if !retryable || attempt >= DIRECT_SEARCH_MAX_RETRIES {
                     return Err(format!("{label} returned HTTP {}", status.as_u16()));
                 }
-                let retry_after = response
-                    .headers()
-                    .get(reqwest::header::RETRY_AFTER)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .map(Duration::from_secs);
+                let delay = retry_after(&response)
+                    .unwrap_or_else(|| backoff(attempt))
+                    .min(MAX_RETRY_DELAY);
                 attempt += 1;
-                sleep(bounded_delay(
-                    retry_delay(attempt - 1, retry_after),
-                    deadline,
-                ))
-                .await;
+                sleep(bounded_delay(delay, deadline)).await;
             }
             Ok(Err(err)) => {
                 if attempt >= DIRECT_SEARCH_MAX_RETRIES {
                     return Err(format!("{label} request failed: {err}"));
                 }
                 attempt += 1;
-                sleep(bounded_delay(retry_delay(attempt - 1, None), deadline)).await;
+                sleep(bounded_delay(backoff(attempt).min(MAX_RETRY_DELAY), deadline)).await;
             }
             Err(_) => return Err(format!("{label} request timed out")),
         }
     }
 }
 
-static ARXIV_CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
+static DIRECT_SOURCE_CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
-        .user_agent(VEYRA_USER_AGENT)
+        .user_agent(USER_AGENT)
         .build()
-        .map_err(|e| format!("Failed to build arxiv HTTP client: {e}"))
-});
-
-static WIKIPEDIA_CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent(VEYRA_USER_AGENT)
-        .build()
-        .map_err(|e| format!("Failed to build wikipedia HTTP client: {e}"))
+        .map_err(|e| format!("Failed to build direct search HTTP client: {e}"))
 });
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -319,7 +275,7 @@ pub async fn search_arxiv(query: String, limit: usize) -> Result<ArxivSearchResp
     let effective_limit = limit.clamp(1, MAX_SEARCH_RESULTS);
     let key = cache_key(&normalized_query, effective_limit);
 
-    if let Some(cached) = read_cache(&ARXIV_CACHE, &key) {
+    if let Some(cached) = ARXIV_CACHE.get(&key) {
         return Ok(cached);
     }
 
@@ -332,7 +288,7 @@ pub async fn search_arxiv(query: String, limit: usize) -> Result<ArxivSearchResp
         effective_limit
     );
 
-    let client = ARXIV_CLIENT.as_ref().map_err(Clone::clone)?;
+    let client = DIRECT_SOURCE_CLIENT.as_ref().map_err(Clone::clone)?;
     let response = get_with_retry(client, &api_url, "ArXiv API", deadline).await?;
 
     let remaining = deadline.saturating_duration_since(Instant::now());
@@ -369,7 +325,7 @@ pub async fn search_arxiv(query: String, limit: usize) -> Result<ArxivSearchResp
         results,
         result_count,
     };
-    write_cache(&ARXIV_CACHE, key, payload.clone());
+    ARXIV_CACHE.insert(key, payload.clone());
     Ok(payload)
 }
 
@@ -464,7 +420,7 @@ pub async fn search_wikipedia(
     let effective_limit = limit.clamp(1, MAX_SEARCH_RESULTS);
     let key = cache_key(&normalized_query, effective_limit);
 
-    if let Some(cached) = read_cache(&WIKIPEDIA_CACHE, &key) {
+    if let Some(cached) = WIKIPEDIA_CACHE.get(&key) {
         return Ok(cached);
     }
 
@@ -477,7 +433,7 @@ pub async fn search_wikipedia(
         effective_limit
     );
 
-    let client = WIKIPEDIA_CLIENT.as_ref().map_err(Clone::clone)?;
+    let client = DIRECT_SOURCE_CLIENT.as_ref().map_err(Clone::clone)?;
     let response = get_with_retry(client, &api_url, "Wikipedia API", deadline).await?;
 
     let remaining = deadline.saturating_duration_since(Instant::now());
@@ -493,7 +449,7 @@ pub async fn search_wikipedia(
         results,
         result_count,
     };
-    write_cache(&WIKIPEDIA_CACHE, key, payload.clone());
+    WIKIPEDIA_CACHE.insert(key, payload.clone());
     Ok(payload)
 }
 
@@ -536,17 +492,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retry_delay_clamps_server_and_backoff_delays() {
+    fn retry_delays_stay_bounded() {
+        assert!(backoff(0) < MAX_RETRY_DELAY);
+        assert_eq!(backoff(9).min(MAX_RETRY_DELAY), MAX_RETRY_DELAY);
         assert_eq!(
-            retry_delay(0, Some(Duration::from_secs(3600))),
+            Duration::from_secs(3600).min(MAX_RETRY_DELAY),
             MAX_RETRY_DELAY
         );
-        assert_eq!(
-            retry_delay(2, Some(Duration::from_secs(u64::MAX))),
-            MAX_RETRY_DELAY
-        );
-        assert!(retry_delay(0, None) < MAX_RETRY_DELAY);
-        assert_eq!(retry_delay(9, None), MAX_RETRY_DELAY);
     }
 
     #[test]

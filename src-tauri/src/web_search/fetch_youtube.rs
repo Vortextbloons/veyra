@@ -2,29 +2,14 @@ use crate::web_search::fetch_cache;
 use crate::web_search::fetch_html::decode_html_entities;
 use crate::web_search::fetch_security::{fetch_validated_body, ssrf_check_with_deadline};
 use crate::web_search::fetch_types::{
-    FetchedPage, FetchRequest, INNERTUBE_ANDROID_UA, INNERTUBE_PLAYER_URL, MIN_CONTENT_CHARS,
-    YOUTUBE_CACHE_TTL_SECS,
+    FetchedPage, FetchRequest, YoutubeError, INNERTUBE_ANDROID_UA, INNERTUBE_PLAYER_URL,
+    MIN_CONTENT_CHARS, YOUTUBE_CACHE_TTL_SECS,
 };
 use crate::web_search::fetch_utils::{
     decode_utf8_lossy, is_cancelled, transient_error_page, truncate_at_sentence_boundary,
-    FetchIoError,
 };
 use scraper::{Html, Selector};
 use std::time::{Duration, Instant};
-
-struct YoutubeError {
-    status: &'static str,
-    reason: String,
-}
-
-impl YoutubeError {
-    fn from_io(error: FetchIoError, context: &str) -> Self {
-        Self {
-            status: error.status,
-            reason: format!("{context}: {}", error.reason),
-        }
-    }
-}
 
 pub(crate) fn is_youtube_url(parsed: &url::Url) -> bool {
     let host = parsed
@@ -150,7 +135,7 @@ async fn fetch_youtube_player_innertube(
     timeout: Duration,
 ) -> Result<serde_json::Value, YoutubeError> {
     let parsed = url::Url::parse(INNERTUBE_PLAYER_URL)
-        .map_err(|e| YoutubeError { status: "invalid_url", reason: e.to_string() })?;
+        .map_err(|e| YoutubeError::io("invalid_url", e.to_string()))?;
     let body = serde_json::json!({
         "context": {
             "client": {
@@ -174,19 +159,18 @@ async fn fetch_youtube_player_innertube(
         },
     )
     .await
-    .map_err(|e| YoutubeError::from_io(e, "YouTube InnerTube player request failed"))?;
+    .map_err(|e| e.with_context("YouTube InnerTube player request failed"))?;
 
     tauri::async_runtime::spawn_blocking(move || {
         serde_json::from_slice::<serde_json::Value>(&bytes)
     })
     .await
-    .map_err(|e| YoutubeError {
-        status: "extraction",
-        reason: format!("YouTube InnerTube player task failed: {e}"),
-    })?
-    .map_err(|e| YoutubeError {
-        status: "extraction",
-        reason: format!("YouTube InnerTube player JSON parse failed: {e}"),
+    .map_err(|e| YoutubeError::io("extraction", format!("YouTube InnerTube player task failed: {e}")))?
+    .map_err(|e| {
+        YoutubeError::io(
+            "extraction",
+            format!("YouTube InnerTube player JSON parse failed: {e}"),
+        )
     })
 }
 
@@ -196,25 +180,29 @@ async fn fetch_youtube_player_from_watch_page(
     timeout: Duration,
 ) -> Result<serde_json::Value, YoutubeError> {
     let watch_url = url::Url::parse(&format!("https://www.youtube.com/watch?v={video_id}"))
-        .map_err(|e| YoutubeError { status: "invalid_url", reason: e.to_string() })?;
+        .map_err(|e| YoutubeError::io("invalid_url", e.to_string()))?;
     let bytes = fetch_validated_body(&watch_url, deadline, timeout, reqwest::Method::GET, |r| {
         r.header("Accept-Language", "en-US,en;q=0.9")
     })
     .await
-    .map_err(|e| YoutubeError::from_io(e, "YouTube watch page request failed"))?;
+    .map_err(|e| e.with_context("YouTube watch page request failed"))?;
     let page_html = decode_utf8_lossy(bytes);
 
     tauri::async_runtime::spawn_blocking(move || {
         extract_inline_js_json(&page_html, "ytInitialPlayerResponse", deadline)
     })
     .await
-    .map_err(|e| YoutubeError {
-        status: "extraction",
-        reason: format!("YouTube watch page extraction task failed: {e}"),
+    .map_err(|e| {
+        YoutubeError::io(
+            "extraction",
+            format!("YouTube watch page extraction task failed: {e}"),
+        )
     })?
-    .ok_or_else(|| YoutubeError {
-        status: "extraction",
-        reason: "Could not find player response in YouTube watch page (video may be private, age-restricted, or the page structure has changed)".into(),
+    .ok_or_else(|| {
+        YoutubeError::io(
+            "extraction",
+            "Could not find player response in YouTube watch page (video may be private, age-restricted, or the page structure has changed)",
+        )
     })
 }
 
@@ -370,13 +358,8 @@ pub(crate) async fn handle_youtube(req: &FetchRequest) -> FetchedPage {
         Ok(parsed) => parsed,
         Err(e) => return fail("invalid_url", &format!("Invalid YouTube caption URL: {e}")),
     };
-    if let Err(reason) = ssrf_check_with_deadline(&caption_parsed, deadline).await {
-        let status = if reason.contains("budget") || reason.contains("timed out") {
-            "timeout"
-        } else {
-            "ssrf_blocked"
-        };
-        return fail(status, &reason);
+    if let Err(error) = ssrf_check_with_deadline(&caption_parsed, deadline).await {
+        return fail(error.status, &error.reason);
     }
 
     let caption_bytes = match fetch_validated_body(

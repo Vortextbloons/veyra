@@ -11,7 +11,6 @@ import { AboutUpdateSettings } from "./about-update-settings";
 import {
   SettingRow,
   SettingsCard,
-  SettingsHeader,
   SettingsPanel,
   SettingsRows,
   SettingsSectionPane,
@@ -33,8 +32,6 @@ export function AppSettings({ activeSection = "appearance" }: { activeSection?: 
 
   return (
     <div className="space-y-8">
-      <SettingsHeader description="Interface scale and application updates. The recent-chats sidebar remembers whether you left it open." />
-
       <SettingsSectionPane id="appearance" idPrefix="app" active={activeSection === "appearance"}>
       <SettingsPanel
         title="Appearance"

@@ -72,8 +72,16 @@ function resolveModelId(models: ModelInfo[], preferredId: string): string {
   return models[0]?.id ?? "";
 }
 
+/** Single source of truth for the model selected for a provider. */
+export const selectSelectedModel = (
+  state: Pick<ProviderStore, "selectedProvider" | "selectedModelByProvider">,
+): string => state.selectedModelByProvider[state.selectedProvider] ?? "";
+
 function preferredModelForProvider(state: ProviderStore, providerId: string): string {
-  return state.selectedModelByProvider[providerId] ?? "";
+  return selectSelectedModel({
+    selectedProvider: providerId,
+    selectedModelByProvider: state.selectedModelByProvider,
+  });
 }
 
 function persistModelChoice(
@@ -87,7 +95,24 @@ function persistModelChoice(
     ...get().selectedModelByProvider,
     [providerId]: modelId,
   };
-  set({ selectedProvider: providerId, selectedModelByProvider, selectedModel: modelId });
+  set({
+    selectedProvider: providerId,
+    selectedModelByProvider,
+    selectedModel: selectSelectedModel({ selectedProvider: providerId, selectedModelByProvider }),
+  });
+}
+
+/**
+ * Applies the model cache to a store snapshot. Rehydration and the post-hydration
+ * initializer used to repeat this, with subtly different fallbacks.
+ */
+function applyCachedModels(
+  state: ProviderStore,
+  cached = loadCachedModels(state.selectedProvider),
+): Partial<ProviderStore> {
+  if (!cached?.length) return { selectedModel: selectSelectedModel(state) };
+  const preferred = selectSelectedModel(state) || state.selectedModel;
+  return { models: cached, selectedModel: resolveModelId(cached, preferred) };
 }
 
 let providerRequestSeq = 0;
@@ -221,11 +246,8 @@ export const useProviderStore = create<ProviderStore>()(
       cloudProviders: defaultCloudProviders(),
 
       initializeProvider: () => {
-        const providerId = get().selectedProvider;
-        const cached = loadCachedModels(providerId);
-        if (!cached?.length) return;
-        const selectedModel = resolveModelId(cached, get().selectedModel);
-        set({ models: cached, selectedModel });
+        const patch = applyCachedModels(get());
+        if (patch.models) set(patch);
       },
 
       ensureProviderReady: async (refresh = false) => {
@@ -233,8 +255,7 @@ export const useProviderStore = create<ProviderStore>()(
         const cached = loadCachedModels(providerId);
         if (!isProviderAllowedForConnectivity(providerId)) return;
         if (cached?.length && !refresh) {
-          const selectedModel = resolveModelId(cached, get().selectedModel);
-          set({ models: cached, selectedModel });
+          set(applyCachedModels(get(), cached));
           return;
         }
 
@@ -360,13 +381,22 @@ export const useProviderStore = create<ProviderStore>()(
         const cloudProviders = get().cloudProviders.filter((provider) => provider.id !== providerId);
         configureCloudProviderAdapters(cloudProviders);
         const selectedProvider = get().selectedProvider === providerId ? DEFAULT_PROVIDER : get().selectedProvider;
+        // getInitialProviders() always reports "disconnected"; keep the live
+        // statuses of every provider that survives the removal.
+        const statuses = new Map(get().providers.map((provider) => [provider.id, provider.status]));
         set({
           cloudProviders,
           selectedProvider,
           selectedModel: selectedProvider === DEFAULT_PROVIDER
-            ? preferredModelForProvider(get(), DEFAULT_PROVIDER)
+            ? selectSelectedModel({
+              selectedProvider: DEFAULT_PROVIDER,
+              selectedModelByProvider: get().selectedModelByProvider,
+            })
             : get().selectedModel,
-          providers: getInitialProviders(),
+          providers: getInitialProviders().map((provider) => ({
+            ...provider,
+            status: statuses.get(provider.id) ?? provider.status,
+          })),
           models: selectedProvider === DEFAULT_PROVIDER ? loadCachedModels(DEFAULT_PROVIDER) ?? [] : get().models,
         });
       },
@@ -397,14 +427,7 @@ export const useProviderStore = create<ProviderStore>()(
       },
       onRehydrateStorage: () => (state) => {
         if (!state) return;
-        const cached = loadCachedModels(state.selectedProvider);
-        if (cached?.length) {
-          const preferred = preferredModelForProvider(state, state.selectedProvider);
-          state.models = cached;
-          state.selectedModel = resolveModelId(cached, preferred || state.selectedModel);
-        } else {
-          state.selectedModel = preferredModelForProvider(state, state.selectedProvider);
-        }
+        Object.assign(state, applyCachedModels(state));
       },
     },
   ),

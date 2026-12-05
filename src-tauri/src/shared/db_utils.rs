@@ -26,21 +26,18 @@ pub fn open_app_sqlite(app: &AppHandle, db_filename: &str) -> Result<Connection,
     Ok(conn)
 }
 
-pub trait DbConnectionState: Clone + Send + Sync + 'static {
-    fn with_db_connection<F, T>(&self, f: F) -> Result<T, String>
-    where
-        F: FnOnce(&Connection) -> Result<T, String>;
-}
-
-pub async fn run_db_command<T, S, F>(state: &S, db_label: &str, f: F) -> Result<T, String>
+pub async fn run_db_command<T, F>(
+    state: &crate::projects::db::ProjectDbState,
+    db_label: &str,
+    f: F,
+) -> Result<T, String>
 where
     T: Send + 'static,
-    S: DbConnectionState + Send + Sync + 'static,
     F: FnOnce(&Connection) -> Result<T, String> + Send + 'static,
 {
     let state = state.clone();
     let label = db_label.to_string();
-    tauri::async_runtime::spawn_blocking(move || state.with_db_connection(f))
+    tauri::async_runtime::spawn_blocking(move || state.with_connection(f))
         .await
         .map_err(|error| format!("{label} db task failed: {error}"))?
 }

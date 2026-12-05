@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { Check } from "lucide-react";
 
 /**
@@ -9,30 +8,6 @@ import { Check } from "lucide-react";
  * hairlines. Rows keep the explanation next to the control it changes so no
  * value is ever described far from its switch.
  */
-
-export function SettingsHeader({
-  title,
-  description,
-  actions,
-}: {
-  title?: string;
-  description?: string;
-  actions?: ReactNode;
-}) {
-  return (
-    <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
-      <div className="min-w-0">
-        {title && <h1 className="text-[21px] font-semibold tracking-tight text-white">{title}</h1>}
-        {description && (
-          <p className="mt-1 max-w-[70ch] text-[13px] leading-relaxed text-[var(--color-text-dim)]">
-            {description}
-          </p>
-        )}
-      </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
-    </header>
-  );
-}
 
 export type SettingsSectionItem = { id: string; label: string };
 

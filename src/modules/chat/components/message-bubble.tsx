@@ -23,18 +23,11 @@ const InteractiveAnswerBlock = lazy(() =>
 
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 
-type ChatMessageLayout = {
-  messagesPx: string;
-  messageText: string;
-  userMaxW: string;
-  composerText: string;
-  footerPx: string;
-};
-
 type MessageBubbleProps = {
   message: ChatMessage;
   isStreaming: boolean;
-  layout: ChatMessageLayout;
+  messageText?: string;
+  userMaxW?: string;
   isLastAssistant?: boolean;
   onEdit?: (messageId: string) => void;
   onRegenerate?: (messageId: string) => void;
@@ -48,7 +41,8 @@ type MessageBubbleProps = {
 export const MessageBubble = memo(function MessageBubble({
   message,
   isStreaming,
-  layout,
+  messageText = "text-[15px]",
+  userMaxW = "max-w-[85%]",
   isLastAssistant = false,
   onEdit,
   onRegenerate,
@@ -58,9 +52,6 @@ export const MessageBubble = memo(function MessageBubble({
   onDelete,
   onFollowUp,
 }: MessageBubbleProps) {
-
-
-
   const isUser = message.role === "user";
   const [previewAttachment, setPreviewAttachment] = useState<MessageAttachment | null>(null);
 
@@ -75,7 +66,7 @@ export const MessageBubble = memo(function MessageBubble({
         )}
         <div className="group/message flex flex-row-reverse gap-3">
           <div
-            className={`flex min-w-0 flex-col items-end transition-[max-width] duration-200 ease-out ${layout.userMaxW}`}
+            className={`flex min-w-0 flex-col items-end transition-[max-width] duration-200 ease-out ${userMaxW}`}
           >
             <MessageToolbar
               isUser
@@ -87,7 +78,7 @@ export const MessageBubble = memo(function MessageBubble({
               onDelete={onDelete ? () => onDelete(message.id) : undefined}
             />
             <div
-              className={`rounded-3xl bg-[var(--color-accent-soft)] px-5 py-3 text-white transition-[font-size] duration-200 ease-out ${layout.messageText}`}
+              className={`rounded-3xl bg-[var(--color-accent-soft)] px-5 py-3 text-white transition-[font-size] duration-200 ease-out ${messageText}`}
             >
               {message.attachments && message.attachments.length > 0 && (
                 <MessageAttachmentsPreview
@@ -133,19 +124,24 @@ export const MessageBubble = memo(function MessageBubble({
   const showPulseInReply = isStreaming && !reasoningOnlyStreaming && Boolean(body);
 
   return (
-      <div className="group/message flex items-start gap-3">
+      <div
+        className="group/message flex items-start gap-3"
+        title={!isStreaming && message.performance
+          ? `Average decode speed: ${formatTokensPerSecond(message.performance.tokensPerSecond)}`
+          : undefined}
+      >
       <div className="min-w-0 flex-1">
         <div className="w-full max-w-none">
         {hasReasoning && (
           <ReasoningBlock
             content={reasoning}
             isStreaming={reasoningOnlyStreaming}
-            messageTextClass={layout.messageText}
+            messageTextClass={messageText}
           />
         )}
         {showReplyBubble && (
         <div
-          className={`py-3 text-[var(--color-text)] transition-[font-size] duration-200 ease-out bg-transparent ${layout.messageText}`}
+          className={`py-3 text-[var(--color-text)] transition-[font-size] duration-200 ease-out bg-transparent ${messageText}`}
         >
           {showThinking && !body ? (
               <ThinkingIndicator />
@@ -246,7 +242,7 @@ function MessagePerformanceBar({
 }: MessagePerformanceBarProps) {
   const items = [
     {
-      label: "Speed",
+      label: "Avg speed",
       value: formatTokensPerSecond(performance.tokensPerSecond),
       accent: true,
     },

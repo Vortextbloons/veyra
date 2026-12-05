@@ -1,5 +1,6 @@
 import { useChatStore } from "@/stores/chat-store";
 import { useAgentStore } from "@/modules/agents/agent-store";
+import { useMemoryStore } from "@/modules/memory/memory-store";
 import type { Conversation } from "@/modules/chat/chat-types";
 import type { MemoryRecord } from "@/modules/memory/memory-types";
 import {
@@ -71,42 +72,78 @@ export function forgetLockedProjectId(projectId: string): void {
 }
 
 /**
- * Immediately removes a project's conversations and sessions from the shared
- * stores. Runs synchronously so the next shared save cannot include them.
+ * Immediately removes a project's content from the shared stores. Runs
+ * synchronously so the next shared save cannot include it.
+ *
+ * `keepActiveConversation` selects the full conceal pass used by the lock
+ * controller: orphaned loaded conversations are swept too, and an active
+ * conversation falls back to the next remaining chat. The default is the
+ * narrower lock-registration pass: only indexed conversations are removed and
+ * an active conversation is cleared. `dropMemories` additionally drops the
+ * in-memory copy of the project's memories (the controller passes it).
+ *
+ * Callers:
+ *   - `registerLockedProjectIds` / `markProjectLocked`: no options (defaults).
+ *   - `lockProjectAndConceal`: `{ keepActiveConversation: true, dropMemories: true }`.
  */
-function purgeProjectFromSharedStores(projectId: string): void {
+export function purgeProjectFromSharedStores(
+  projectId: string,
+  options: { keepActiveConversation?: boolean; dropMemories?: boolean } = {},
+): void {
+  const keepActiveConversation = options.keepActiveConversation === true;
   const chat = useChatStore.getState();
-  const protectedEntries = chat.conversations.filter(
-    (entry) => entry.projectId === projectId,
-  );
-  if (protectedEntries.length > 0) {
+  const remaining = chat.conversations.filter((entry) => entry.projectId !== projectId);
+  const conversationsChanged = remaining.length !== chat.conversations.length;
+
+  if (keepActiveConversation) {
     const nextLoaded = { ...chat.loadedConversations };
-    for (const entry of protectedEntries) {
-      delete nextLoaded[entry.id];
+    let loadedChanged = false;
+    for (const [id, conversation] of Object.entries(nextLoaded)) {
+      if (conversation.projectId === projectId) {
+        delete nextLoaded[id];
+        loadedChanged = true;
+      }
     }
+    if (conversationsChanged || loadedChanged) {
+      const activeRemoved = conversationsChanged &&
+        !remaining.some((entry) => entry.id === chat.activeConversationId);
+      useChatStore.setState({
+        conversations: remaining,
+        loadedConversations: nextLoaded,
+        activeConversationId: activeRemoved ? remaining[0]?.id ?? null : chat.activeConversationId,
+      });
+    }
+  } else if (conversationsChanged) {
+    const nextLoaded = { ...chat.loadedConversations };
+    for (const entry of chat.conversations) {
+      if (entry.projectId === projectId) delete nextLoaded[entry.id];
+    }
+    const activeRemoved = chat.conversations.some(
+      (entry) => entry.projectId === projectId && entry.id === chat.activeConversationId,
+    );
     useChatStore.setState({
-      conversations: chat.conversations.filter(
-        (entry) => entry.projectId !== projectId,
-      ),
+      conversations: remaining,
       loadedConversations: nextLoaded,
-      activeConversationId:
-        protectedEntries.some((c) => c.id === chat.activeConversationId)
-          ? null
-          : chat.activeConversationId,
+      activeConversationId: activeRemoved ? null : chat.activeConversationId,
     });
   }
-  if (!useAgentStore.getState().sessions.some((session) => session.projectId === projectId)) return;
-  useAgentStore.setState((state) => {
-    const sessions = state.sessions.filter((session) => session.projectId !== projectId);
-    if (sessions.length === state.sessions.length) return state;
-    const activeRemoved = state.sessions.some(
-      (session) => session.id === state.activeSessionId && session.projectId === projectId,
-    );
-    return {
-      sessions,
-      activeSessionId: activeRemoved ? null : state.activeSessionId,
-    };
-  });
+
+  if (useAgentStore.getState().sessions.some((session) => session.projectId === projectId)) {
+    useAgentStore.setState((state) => {
+      const sessions = state.sessions.filter((session) => session.projectId !== projectId);
+      if (sessions.length === state.sessions.length) return state;
+      const activeRemoved = keepActiveConversation
+        ? !sessions.some((session) => session.id === state.activeSessionId)
+        : state.sessions.some(
+          (session) => session.id === state.activeSessionId && session.projectId === projectId,
+        );
+      return {
+        sessions,
+        activeSessionId: activeRemoved ? null : state.activeSessionId,
+      };
+    });
+  }
+  if (options.dropMemories) useMemoryStore.getState().dropLockedMemories(projectId);
 }
 
 // ── Locked conversations ────────────────────────────────────────────────────

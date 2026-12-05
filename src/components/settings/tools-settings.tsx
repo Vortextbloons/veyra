@@ -20,13 +20,13 @@ import {
   SettingsCallout,
   SettingsCard,
   SettingsCheckbox,
-  SettingsHeader,
   SettingsPanel,
   SettingsRows,
   SettingsSectionPane,
   settingsButtonClass,
   settingsInputClass,
 } from "./settings-ui";
+import { useSettingsPageActions } from "./settings-actions-context";
 
 const MODE_ORDER: PermissionMode[] = ["ask", "auto", "full"];
 
@@ -107,6 +107,12 @@ export function ToolsAndAccessSettings({ activeSection = "tools" }: { activeSect
   const featureFlags = useExtensionsStore((state) => state.featureFlags);
   const setFeatureFlag = useExtensionsStore((state) => state.setFeatureFlag);
   const activeGrants = grants.filter((grant) => !grant.revokedAt && grant.decision === "allow").length;
+  const actions = useMemo(() => (
+    <span className="rounded-full border border-[var(--color-border)] px-3 py-1 text-[12px] text-[var(--color-text-dim)]">
+      {activeGrants} active {activeGrants === 1 ? "approval" : "approvals"}
+    </span>
+  ), [activeGrants]);
+  useSettingsPageActions(actions);
 
   const filesAvailable = PROJECT_FILE_TOOLS.every((id) => !disabledNativeToolIds.includes(id));
   const bashAvailable = !disabledNativeToolIds.includes("bash");
@@ -120,15 +126,6 @@ export function ToolsAndAccessSettings({ activeSection = "tools" }: { activeSect
 
   return (
     <div className="space-y-8">
-      <SettingsHeader
-        description="Turn whole tool groups on or off, choose which ones ask first, and connect external servers."
-        actions={
-          <span className="rounded-full border border-[var(--color-border)] px-3 py-1 text-[12px] text-[var(--color-text-dim)]">
-            {activeGrants} active {activeGrants === 1 ? "approval" : "approvals"}
-          </span>
-        }
-      />
-
       <SettingsSectionPane id="tools" idPrefix="tools" active={activeSection === "tools"}>
       <SettingsPanel
         title="Tools"

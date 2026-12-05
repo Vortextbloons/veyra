@@ -9,8 +9,9 @@ const {
   rememberLmStudioReasoningOptions,
   lmStudioReasoningValue,
   lmStudioReasoningEffort,
-} = await import("@/lib/providers/lm-studio-reasoning");
-const { buildV1ChatBody } = await import("@/lib/lm-studio-v1");
+} = await import("@/lib/lm-studio-reasoning");
+const { buildV1ChatBody } = await import("@/lib/lm-studio-chat");
+const { parseLmStudioModelEntries, reasoningReportFromEntry } = await import("@/lib/lm-studio-client");
 
 function respond(models: unknown[]) {
   fetchMock.mockResolvedValue({ ok: true, json: async () => ({ models }) });
@@ -73,6 +74,20 @@ describe("LM Studio reasoning capabilities", () => {
     rememberLmStudioReasoningOptions("qwen3.5-9b", ["off", "on"], "http://localhost:1234");
     expect(lmStudioReasoningEffort("qwen3.5-9b", "off", "http://localhost:1234")).toBe("none");
     expect(lmStudioReasoningEffort("qwen3.5-9b", "high", "http://localhost:1234")).toBe("medium");
+  });
+});
+
+describe("native model entries", () => {
+  it("parses every listing shape with one parser", () => {
+    const model = entry("reasoner", ["off", "medium"]);
+    for (const json of [[model], { data: [model] }, { models: [model] }, { loaded: [model] }]) {
+      expect(parseLmStudioModelEntries(json)).toEqual([model]);
+    }
+    expect(reasoningReportFromEntry(model)).toEqual({
+      modelId: "reasoner",
+      options: ["off", "medium"],
+      defaultOption: "medium",
+    });
   });
 });
 

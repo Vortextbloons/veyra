@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useAgentStore } from "@/modules/agents/agent-store";
 import type { AgentSession } from "@/modules/agents/agent-types";
 import { shallow } from "zustand/shallow";
@@ -45,13 +45,6 @@ export function useAgentDispatch() {
     void loadAgentProjectSessions(agentProjectPath);
   }, [agentProjectPath, loadAgentProjectSessions, projectId]);
 
-  const handleAgentSessionSelect = useCallback(
-    (id: string) => {
-      setActiveAgentSessionId(id);
-    },
-    [setActiveAgentSessionId],
-  );
-
   return {
     agentSessions,
     activeAgentSessionId,
@@ -60,10 +53,8 @@ export function useAgentDispatch() {
     setAgentProjectPath,
     setActiveAgentSessionId,
     checkAgentRuntime,
-    loadAgentProjectSessions,
     newAgentSession,
     stopAgentSession,
     deleteAgentSession,
-    handleAgentSessionSelect,
   };
 }

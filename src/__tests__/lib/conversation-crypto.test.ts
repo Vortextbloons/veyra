@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { base64ToBytes, bytesToBase64, decryptSnapshotPayload, encryptConversationsPayload, importConversationKey, type EncryptedSnapshot } from "@/lib/conversation-crypto";
+import { base64ToBytes, bytesToBase64, createSnapshotCipher, decryptSnapshotPayload, encryptConversationsPayload, importConversationKey, type EncryptedSnapshot } from "@/lib/conversation-crypto";
 
 describe("startup snapshot decryption", () => {
   it("decodes every byte value without changing the base64 format", () => {
@@ -28,5 +28,25 @@ describe("startup snapshot decryption", () => {
     const snapshot = JSON.parse(await encryptConversationsPayload([], key, 1)) as EncryptedSnapshot;
     snapshot.revision = 2;
     await expect(decryptSnapshotPayload(snapshot, key, async () => key)).rejects.toThrow();
+  });
+});
+
+describe("createSnapshotCipher", () => {
+  it("keeps the envelope shape and authenticates the snapshot family label", async () => {
+    const key = await importConversationKey(new Uint8Array(32).buffer, ["encrypt", "decrypt"]);
+    const cipher = createSnapshotCipher("veyra-memory-v1:");
+    const revision = cipher.nextRevision();
+    const raw = await cipher.encrypt({ enabled: false, records: [], processedTurns: [] }, key, revision, 1);
+    const envelope = JSON.parse(raw) as EncryptedSnapshot;
+    expect(Object.keys(envelope)).toEqual(["version", "revision", "iv", "data"]);
+    expect(envelope.version).toBe(1);
+    expect(envelope.revision).toBe(revision);
+    expect(cipher.base64ToBytes(envelope.iv)).toHaveLength(12);
+
+    const decrypted = await cipher.decrypt(envelope, key);
+    expect(JSON.parse(new TextDecoder().decode(decrypted))).toEqual({
+      enabled: false, records: [], processedTurns: [],
+    });
+    await expect(createSnapshotCipher("veyra-other-v1:").decrypt(envelope, key)).rejects.toThrow();
   });
 });

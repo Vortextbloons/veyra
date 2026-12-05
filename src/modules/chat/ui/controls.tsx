@@ -3,7 +3,7 @@ import { action, defineComponent, reactive, useFormName, useStateField, useTrigg
 import { useId, type ReactNode } from "react";
 import { z } from "zod/v4";
 import { iconByName } from "./icons";
-import { children, cx, option, radius, radiusSchema, space, textOf, toOption, type Option } from "./style";
+import { children, cx, numberText, option, radius, radiusSchema, space, textOf, toOption, type Option } from "./style";
 
 type Plan = Parameters<ReturnType<typeof useTriggerAction>>[2];
 
@@ -148,9 +148,6 @@ export const Pressable = defineComponent({
     );
   },
 });
-
-const numberText = (value: number) =>
-  value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 export const Slider = defineComponent({
   name: "Slider",

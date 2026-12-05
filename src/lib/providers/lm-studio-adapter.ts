@@ -1,9 +1,5 @@
-import {
-  ensureServerRunning,
-  fetchModels,
-  isServerRunning,
-  sendLmStudioChat,
-} from "@/lib/lm-studio";
+import { ensureServerRunning, fetchModels, isServerRunning } from "@/lib/lm-studio-client";
+import { sendLmStudioChat } from "@/lib/lm-studio-chat";
 import type { ProviderAdapter } from "@/lib/providers/types";
 
 export const lmStudioAdapter: ProviderAdapter = {
@@ -26,28 +22,9 @@ export const lmStudioAdapter: ProviderAdapter = {
   },
   sendChat: (options) =>
     sendLmStudioChat({
-      messages: options.messages,
-      model: options.model,
-      temperature: options.temperature,
-      contextLength: options.contextLength,
-      maxTokens: options.maxTokens,
-      topP: options.topP,
-      repetitionPenalty: options.repetitionPenalty,
-      stopSequences: options.stopSequences,
-      previousResponseId: options.previousResponseId,
-      tools: options.tools,
-      toolChoice: options.toolChoice,
-      signal: options.signal,
-      onChunk: options.onChunk,
-      onReasoningChunk: options.onReasoningChunk,
-      onModelLoadProgress: options.onModelLoadProgress,
-      onToolCallDetected: options.onToolCallDetected,
-      onComplete: options.onComplete,
-      onError: options.onError,
-      reasoningEnabled: options.reasoningEnabled,
-      reasoningLevel: options.reasoningLevel,
-      ...(options.responseFormat ? { responseFormat: options.responseFormat } : {}),
-    } as Parameters<typeof sendLmStudioChat>[0]),
+      ...options,
+      onComplete: (result) => options.onComplete?.(result),
+    }),
   reconnect: async () => {
     const success = await isServerRunning();
     return {

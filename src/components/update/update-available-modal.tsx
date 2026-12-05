@@ -8,6 +8,10 @@ import {
   settingsPrimaryButtonClass,
 } from "@/components/settings/settings-ui";
 import { formatReleaseDate, type AppReleaseInfo } from "@/lib/app-update";
+import {
+  updateActionDisabled,
+  updateActionLabel,
+} from "@/lib/settings-derived";
 import { useUpdateStore } from "@/stores/update-store";
 
 type UpdateAvailableModalProps = {
@@ -15,30 +19,6 @@ type UpdateAvailableModalProps = {
   currentVersion: string | null;
   onClose: () => void;
 };
-
-type UpdateActionState = {
-  installing: boolean;
-  downloading: boolean;
-  downloadProgress: number | null;
-  prepared: boolean;
-  hasInstaller: boolean;
-};
-
-/** One label for the whole download → staged → restart flow. */
-function updateActionLabel(state: UpdateActionState): string {
-  if (state.installing) return "Restarting Veyra…";
-  if (state.downloading) {
-    return state.downloadProgress == null
-      ? "Downloading…"
-      : `Downloading ${state.downloadProgress}%`;
-  }
-  if (!state.hasInstaller) return "Installer unavailable";
-  return state.prepared ? "Restart to install" : "Install update";
-}
-
-function updateActionDisabled(state: UpdateActionState): boolean {
-  return state.installing || state.downloading || !state.hasInstaller;
-}
 
 export function UpdateAvailableModal({
   release,

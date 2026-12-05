@@ -202,7 +202,7 @@ function App() {
         .getState()
         .sessions.find((session) => session.id === id || session.sourceConversationId === id);
       if (existingSession) {
-        agent.handleAgentSessionSelect(existingSession.id);
+        agent.setActiveAgentSessionId(existingSession.id);
         return;
       }
       const conversation = await useChatStore.getState().loadConversation(id);
@@ -251,7 +251,7 @@ function App() {
             activeId={agent.activeAgentSessionId ? `pi:${agent.activeAgentSessionId}` : undefined}
             onSelect={(id) => {
               if (id.startsWith("pi:")) {
-                agent.handleAgentSessionSelect(id.slice(3));
+                agent.setActiveAgentSessionId(id.slice(3));
                 setActiveNav("chat");
               } else {
                 void openConversation(id);

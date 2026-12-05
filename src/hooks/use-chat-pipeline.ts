@@ -4,6 +4,7 @@ import { useProviderStore } from "@/stores/provider-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useConnectivityStore } from "@/stores/connectivity-store";
 import { useChatSend } from "@/hooks/use-chat-send";
+import { useModelContextSettings } from "@/hooks/use-chat-context-panel";
 
 export function useChatPipeline({ projectId, webSearchEnabled }: { projectId?: string; webSearchEnabled: boolean }) {
   const providers = useProviderStore((state) => state.providers);
@@ -14,14 +15,9 @@ export function useChatPipeline({ projectId, webSearchEnabled }: { projectId?: s
   const connectionError = useProviderStore((state) => state.connectionError);
   const modelLoadProgress = useChatStore((state) => state.modelLoadProgress);
   const favoriteModels = useSettingsStore((state) => state.favoriteModels);
-  const defaultContextLength = useSettingsStore((state) => state.defaultContextLength);
-  const defaultReservedOutputTokens = useSettingsStore((state) => state.defaultReservedOutputTokens);
-  const modelOverrides = useSettingsStore((state) => state.modelOverrides);
   const connectivity = useConnectivityStore((state) => state.effectiveConnectivity);
-  const context = useMemo(() => ({
-    contextLength: modelOverrides[selectedModel]?.contextLength ?? (defaultContextLength || models.find((model) => model.id === selectedModel)?.contextWindow || 8192),
-    reservedOutputTokens: modelOverrides[selectedModel]?.reservedOutputTokens ?? defaultReservedOutputTokens,
-  }), [selectedModel, models, modelOverrides, defaultContextLength, defaultReservedOutputTokens]);
+  const { contextLength, reservedOutputTokens } = useModelContextSettings(selectedModel);
+  const context = useMemo(() => ({ contextLength, reservedOutputTokens }), [contextLength, reservedOutputTokens]);
   const supportsImages = models.find((model) => model.id === selectedModel)?.supportsImages ?? false;
   const { handleSend, handleRetry } = useChatSend({
     projectId, selectedModel, selectedProvider, supportsImages,

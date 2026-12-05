@@ -4,13 +4,22 @@ import { defaultCloudProviders, type CloudProviderConfig } from "@/lib/providers
 import type { ProviderAdapter, ProviderPrepareModelOptions } from "@/lib/providers/types";
 
 let cloudProviders: CloudProviderConfig[] = defaultCloudProviders();
+let cachedAdapterSource: CloudProviderConfig[] | null = null;
+let cachedAdapters: ProviderAdapter[] | null = null;
 
 export function configureCloudProviderAdapters(configs: CloudProviderConfig[]): void {
   cloudProviders = configs;
 }
 
+/**
+ * Adapters are rebuilt only when the configured provider list changes, so the
+ * many render-time `getProviderAdapter` calls do not recreate every adapter.
+ */
 function providerAdapters(): ProviderAdapter[] {
-  return [lmStudioAdapter, ...cloudProviders.map(createOpenAiCompatibleAdapter)];
+  if (cachedAdapters && cachedAdapterSource === cloudProviders) return cachedAdapters;
+  cachedAdapterSource = cloudProviders;
+  cachedAdapters = [lmStudioAdapter, ...cloudProviders.map(createOpenAiCompatibleAdapter)];
+  return cachedAdapters;
 }
 
 export function getProviderAdapter(providerId: string): ProviderAdapter | undefined {

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getMemoryMode } from "@/lib/memory-mode";
-import { applyResultStyle, getResultStyle } from "@/lib/web-search-result-style";
+import { applyResultStyle, getMemoryMode, getResultStyle } from "@/lib/settings-derived";
 
 describe("settings choice migration", () => {
   it("carries the two memory flags forward into the three memory choices", () => {

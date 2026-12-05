@@ -239,15 +239,6 @@ impl ProjectDbState {
     }
 }
 
-impl crate::shared::db_utils::DbConnectionState for ProjectDbState {
-    fn with_db_connection<F, T>(&self, f: F) -> Result<T, String>
-    where
-        F: FnOnce(&Connection) -> Result<T, String>,
-    {
-        self.with_connection(f)
-    }
-}
-
 // ── Row mapper ───────────────────────────────────────────────────────────────
 
 fn row_to_project(row: &rusqlite::Row) -> rusqlite::Result<ProjectRow> {
@@ -353,6 +344,62 @@ pub fn try_get_project(conn: &Connection, id: &str) -> Result<Option<ProjectRow>
     }
 }
 
+/// Accumulates an `UPDATE projects SET ...` statement using positional
+/// placeholders. Both the ordinary and the locked-path branches use it so
+/// parameter numbering and SQL construction have a single implementation.
+struct UpdateBuilder<'a> {
+    conn: &'a Connection,
+    sets: Vec<String>,
+    params: Vec<Value>,
+    query_error_label: &'static str,
+}
+
+impl<'a> UpdateBuilder<'a> {
+    fn new(conn: &'a Connection) -> Self {
+        Self {
+            conn,
+            sets: Vec::new(),
+            params: Vec::new(),
+            query_error_label: "query after update failed",
+        }
+    }
+
+    /// Locked rows are read back through `get_project`, which has its own
+    /// error wording; retain it exactly.
+    fn for_locked(mut self) -> Self {
+        self.query_error_label = "get_project failed";
+        self
+    }
+
+    fn push(&mut self, column: &str, value: String) {
+        self.sets.push(format!("{column} = ?{}", self.params.len() + 1));
+        self.params.push(Value::Text(value));
+    }
+
+    fn finish(self, id: &str) -> Result<ProjectRow, String> {
+        let where_placeholder = self.params.len() + 1;
+        let mut params = self.params;
+        params.push(Value::Text(id.to_string()));
+        self.conn
+            .execute(
+                &format!(
+                    "UPDATE projects SET {} WHERE id = ?{}",
+                    self.sets.join(", "),
+                    where_placeholder
+                ),
+                params_from_iter(params),
+            )
+            .map_err(|e| format!("update project failed: {e}"))?;
+        self.conn
+            .query_row(
+                &format!("SELECT {} FROM projects WHERE id = ?1", SELECT_COLS),
+                [id],
+                row_to_project,
+            )
+            .map_err(|e| format!("{}: {e}", self.query_error_label))
+    }
+}
+
 pub fn update_project(conn: &Connection, input_json: String) -> Result<ProjectRow, String> {
     let input: ProjectUpdateInput = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid update_project input: {}", e))?;
@@ -363,116 +410,71 @@ pub fn update_project(conn: &Connection, input_json: String) -> Result<ProjectRo
     let existing = try_get_project(conn, &input.id)?
         .ok_or_else(|| format!("update_project: project {} not found", input.id))?;
     if existing.is_lock_enabled() {
-        // A lock-enabled project's content columns are redacted and owned by
-        // the vault. Only opaque index fields may change here.
-        let only_index_fields = input.name.is_none()
-            && input.description.is_none()
-            && input.kind.is_none()
-            && input.color.is_none()
-            && input.icon.is_none()
-            && input.system_prompt.is_none()
-            && input.settings_json.is_none();
-        if !only_index_fields {
+        // Explicit allowlist: only the opaque index fields may change. Every
+        // content column is redacted and owned by the vault.
+        let content_fields: [(&str, Option<&String>); 7] = [
+            ("name", input.name.as_ref()),
+            ("description", input.description.as_ref()),
+            ("kind", input.kind.as_ref()),
+            ("color", input.color.as_ref()),
+            ("icon", input.icon.as_ref()),
+            ("system_prompt", input.system_prompt.as_ref()),
+            ("settings_json", input.settings_json.as_ref()),
+        ];
+        if content_fields.iter().any(|(_, value)| value.is_some()) {
             return Err(
                 "This project is password-locked. Unlock it to change its details.".to_string(),
             );
         }
+        let mut builder = UpdateBuilder::new(conn).for_locked();
         if let Some(status) = &input.status {
             validate_project_status(status)?;
         }
-        let mut sets: Vec<String> = Vec::new();
-        let mut params: Vec<Value> = Vec::new();
         if let Some(v) = input.status {
-            sets.push(format!("status = ?{}", params.len() + 1));
-            params.push(Value::Text(v));
+            builder.push("status", v);
         }
-        sets.push(format!("updated_at = ?{}", params.len() + 1));
-        params.push(Value::Text(input.updated_at));
+        builder.push("updated_at", input.updated_at);
         if let Some(v) = input.last_opened_at {
-            sets.push(format!("last_opened_at = ?{}", params.len() + 1));
-            params.push(Value::Text(v));
+            builder.push("last_opened_at", v);
         }
-        let where_placeholder = params.len() + 1;
-        params.push(Value::Text(input.id.clone()));
-        conn.execute(
-            &format!(
-                "UPDATE projects SET {} WHERE id = ?{}",
-                sets.join(", "),
-                where_placeholder
-            ),
-            params_from_iter(params),
-        )
-        .map_err(|e| format!("update project failed: {}", e))?;
-        return get_project(conn, input.id);
+        return builder.finish(&input.id);
     }
 
-    let mut sets: Vec<String> = Vec::new();
-    let mut params: Vec<Value> = Vec::new();
-
+    let mut builder = UpdateBuilder::new(conn);
     if let Some(v) = input.name {
         validate_name(&v)?;
-        sets.push(format!("name = ?{}", params.len() + 1));
-        params.push(Value::Text(v));
+        builder.push("name", v);
     }
     if let Some(v) = input.description {
-        sets.push(format!("description = ?{}", params.len() + 1));
-        params.push(Value::Text(v));
+        builder.push("description", v);
     }
     if let Some(v) = input.kind {
         validate_project_kind(&v)?;
-        sets.push(format!("kind = ?{}", params.len() + 1));
-        params.push(Value::Text(v));
+        builder.push("kind", v);
     }
     if let Some(v) = input.status {
         validate_project_status(&v)?;
-        sets.push(format!("status = ?{}", params.len() + 1));
-        params.push(Value::Text(v));
+        builder.push("status", v);
     }
     if let Some(v) = input.color {
         validate_project_color(&v)?;
-        sets.push(format!("color = ?{}", params.len() + 1));
-        params.push(Value::Text(v));
+        builder.push("color", v);
     }
     if let Some(v) = input.icon {
-        sets.push(format!("icon = ?{}", params.len() + 1));
-        params.push(Value::Text(v));
+        builder.push("icon", v);
     }
     if let Some(v) = input.system_prompt {
-        sets.push(format!("system_prompt = ?{}", params.len() + 1));
-        params.push(Value::Text(v));
+        builder.push("system_prompt", v);
     }
     if let Some(v) = input.settings_json {
-        sets.push(format!("settings_json = ?{}", params.len() + 1));
-        params.push(Value::Text(v));
+        builder.push("settings_json", v);
     }
     if let Some(v) = input.last_opened_at {
-        sets.push(format!("last_opened_at = ?{}", params.len() + 1));
-        params.push(Value::Text(v));
+        builder.push("last_opened_at", v);
     }
+    builder.push("updated_at", input.updated_at);
 
-    sets.push(format!("updated_at = ?{}", params.len() + 1));
-    params.push(Value::Text(input.updated_at.clone()));
-
-    let where_placeholder = params.len() + 1;
-    let sql = format!(
-        "UPDATE projects SET {} WHERE id = ?{}",
-        sets.join(", "),
-        where_placeholder
-    );
-    params.push(Value::Text(input.id.clone()));
-
-    conn.execute(&sql, params_from_iter(params))
-        .map_err(|e| format!("update project failed: {}", e))?;
-
-    let updated = conn
-        .query_row(
-            &format!("SELECT {} FROM projects WHERE id = ?1", SELECT_COLS),
-            [&input.id],
-            row_to_project,
-        )
-        .map_err(|e| format!("query after update failed: {}", e))?;
-
-    Ok(updated)
+    builder.finish(&input.id)
 }
 
 pub fn list_projects(conn: &Connection, status: Option<String>) -> Result<Vec<ProjectRow>, String> {

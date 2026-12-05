@@ -89,10 +89,13 @@ pub fn write(
     }
     ensure_dir(cache_dir)?;
     let path = key_path(url, max_chars, cache_dir);
-    let tmp = path.with_extension("json.tmp");
     let json = serde_json::to_string(entry).map_err(|e| e.to_string())?;
-    fs::write(&tmp, json).map_err(|e| format!("Failed to write cache entry: {e}"))?;
-    fs::rename(&tmp, &path).map_err(|e| format!("Failed to commit cache entry: {e}"))?;
+    crate::shared::fs_atomic::write(
+        &path,
+        json.as_bytes(),
+        crate::shared::fs_atomic::WriteMode::Replace,
+    )
+    .map_err(|e| format!("Failed to write cache entry: {e}"))?;
     maybe_schedule_prune(cache_dir);
     Ok(())
 }
