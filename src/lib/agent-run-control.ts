@@ -69,6 +69,9 @@ export async function runAgentSend(
   publish();
   try {
     await task(controller.signal);
+  } catch {
+    // Dispatches are fire-and-forget; failures (including cancellation) show up
+    // in the session state instead of becoming unhandled promise rejections.
   } finally {
     if (runs.delete(id)) publish();
   }
