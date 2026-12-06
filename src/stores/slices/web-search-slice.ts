@@ -1,6 +1,6 @@
 import type { StateCreator } from "zustand";
 
-export type WebSearchSpeedPreset = "normal" | "fast";
+export type WebSearchSpeedPreset = "normal" | "fast" | "first-page";
 
 export type WebSearchSliceState = {
   defaultWebSearchEnabled: boolean;

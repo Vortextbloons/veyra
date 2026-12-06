@@ -351,15 +351,21 @@ where
     F: FnOnce(rmcp::Peer<rmcp::RoleClient>) -> Fut,
     Fut: Future<Output = Result<T, String>>,
 {
-    use rmcp::{ServiceExt, transport::StreamableHttpClientTransport};
-    validate_mcp_endpoint(endpoint)?;
-    let mut client = ()
-        .serve(StreamableHttpClientTransport::from_uri(endpoint.to_string()))
-        .await
-        .map_err(|error| format!("MCP initialization failed: {error}"))?;
+    let mut client = connect_http_mcp(endpoint).await?;
     let result = operation(client.peer().clone()).await;
     let _ = client.close().await;
     result
+}
+
+type McpClient = rmcp::service::RunningService<rmcp::RoleClient, ()>;
+
+async fn connect_http_mcp(endpoint: &str) -> Result<McpClient, String> {
+    use rmcp::{ServiceExt, transport::StreamableHttpClientTransport};
+    validate_mcp_endpoint(endpoint)?;
+    ()
+        .serve(StreamableHttpClientTransport::from_uri(endpoint.to_string()))
+        .await
+        .map_err(|error| format!("MCP initialization failed: {error}"))
 }
 
 /// Start a stdio server through the SDK's child-process transport. Arguments
@@ -374,19 +380,105 @@ where
     F: FnOnce(rmcp::Peer<rmcp::RoleClient>) -> Fut,
     Fut: Future<Output = Result<T, String>>,
 {
+    let mut client = connect_stdio_mcp(&executable, &arguments, working_directory).await?;
+    let result = operation(client.peer().clone()).await;
+    let _ = client.close().await;
+    result
+}
+
+async fn connect_stdio_mcp(
+    executable: &str,
+    arguments: &[String],
+    working_directory: Option<String>,
+) -> Result<McpClient, String> {
     use rmcp::{ServiceExt, transport::TokioChildProcess};
-    let mut command = tokio::process::Command::new(&executable);
-    command.args(&arguments);
+    let mut command = tokio::process::Command::new(executable);
+    command.args(arguments);
     configure_stdio_working_directory(&mut command, working_directory)?;
     crate::shared::process::hide_console_async(&mut command);
     let transport = TokioChildProcess::new(command)
         .map_err(|error| format!("MCP server could not start: {error}"))?;
-    let mut client = ().serve(transport)
+    ().serve(transport)
         .await
-        .map_err(|error| format!("MCP initialization failed: {error}"))?;
-    let result = operation(client.peer().clone()).await;
-    let _ = client.close().await;
-    result
+        .map_err(|error| format!("MCP initialization failed: {error}"))
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum McpConnection {
+    Http(String),
+    Stdio(String, Vec<String>, Option<String>),
+}
+
+struct IdleMcpClient {
+    scope: String,
+    connection: McpConnection,
+    expires: tokio::time::Instant,
+    client: Option<McpClient>,
+    expiry_task: tokio::task::AbortHandle,
+}
+
+impl Drop for IdleMcpClient {
+    fn drop(&mut self) {
+        self.expiry_task.abort();
+    }
+}
+
+static IDLE_MCP_CLIENTS: parking_lot::Mutex<Vec<IdleMcpClient>> =
+    parking_lot::Mutex::new(Vec::new());
+
+pub fn clear_idle_mcp_clients() {
+    IDLE_MCP_CLIENTS.lock().clear();
+}
+
+fn take_idle_mcp_client(scope: &str, connection: &McpConnection) -> Option<McpClient> {
+    let mut cache = IDLE_MCP_CLIENTS.lock();
+    cache.retain(|entry| {
+        entry.expires > tokio::time::Instant::now()
+            && entry.client.as_ref().is_some_and(|client| !client.is_closed())
+    });
+    let index = cache.iter().position(|entry| entry.scope == scope && &entry.connection == connection)?;
+    cache.remove(index).client.take()
+}
+
+fn park_mcp_client(scope: String, connection: McpConnection, client: McpClient) {
+    let mut cache = IDLE_MCP_CLIENTS.lock();
+    cache.retain(|entry| entry.scope != scope || entry.connection != connection);
+    if cache.len() >= 4 {
+        cache.remove(0);
+    }
+    let expires = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let timer = tokio::spawn(async move {
+        tokio::time::sleep_until(expires).await;
+        IDLE_MCP_CLIENTS.lock().retain(|entry| entry.expires > tokio::time::Instant::now());
+    });
+    cache.push(IdleMcpClient { scope, connection, expires, client: Some(client), expiry_task: timer.abort_handle() });
+}
+
+async fn call_mcp_tool(
+    connection: McpConnection,
+    session_scope: Option<String>,
+    request: rmcp::model::CallToolRequestParams,
+    timeout: std::time::Duration,
+) -> Result<serde_json::Value, String> {
+    tokio::time::timeout(timeout, async {
+        let mut client = match session_scope.as_deref().and_then(|scope| take_idle_mcp_client(scope, &connection)) {
+            Some(client) => client,
+            None => match &connection {
+                McpConnection::Http(endpoint) => connect_http_mcp(endpoint).await?,
+                McpConnection::Stdio(executable, arguments, cwd) => {
+                    connect_stdio_mcp(executable, arguments, cwd.clone()).await?
+                }
+            },
+        };
+        let result = client.peer().call_tool(request).await
+            .map_err(|error| format!("MCP tool call failed: {error}"))?;
+        if let Some(scope) = session_scope {
+            park_mcp_client(scope, connection, client);
+        } else {
+            let _ = client.close().await;
+        }
+        serde_json::to_value(result).map_err(|error| error.to_string())
+    }).await.map_err(|_| "MCP tool call timed out".to_string())?
 }
 
 /// Working-directory validation lives here so all stdio commands reject a
@@ -466,21 +558,15 @@ pub async fn call_streamable_http_mcp(
     tool_name: String,
     arguments: serde_json::Map<String, serde_json::Value>,
     timeout_ms: Option<u64>,
+    session_scope: Option<String>,
 ) -> Result<serde_json::Value, String> {
     use rmcp::model::CallToolRequestParams;
     if tool_name.trim().is_empty() || tool_name.len() > 256 {
         return Err("MCP tool name is invalid".into());
     }
     let timeout = std::time::Duration::from_millis(timeout_ms.unwrap_or(30_000).clamp(1_000, 120_000));
-    with_http_client(&endpoint, |peer| async move {
-        let request = CallToolRequestParams::new(tool_name).with_arguments(arguments);
-        let result = tokio::time::timeout(timeout, peer.call_tool(request))
-            .await
-            .map_err(|_| "MCP tool call timed out".to_string())?
-            .map_err(|error| format!("MCP tool call failed: {error}"))?;
-        serde_json::to_value(result).map_err(|error| error.to_string())
-    })
-    .await
+    let request = CallToolRequestParams::new(tool_name).with_arguments(arguments);
+    call_mcp_tool(McpConnection::Http(endpoint), session_scope, request, timeout).await
 }
 
 #[tauri::command]
@@ -573,26 +659,59 @@ pub async fn call_stdio_mcp(
     tool_name: String,
     tool_arguments: serde_json::Map<String, serde_json::Value>,
     timeout_ms: Option<u64>,
+    session_scope: Option<String>,
 ) -> Result<serde_json::Value, String> {
     use rmcp::model::CallToolRequestParams;
     if executable.trim().is_empty() || executable.contains('\0') || tool_name.trim().is_empty() {
         return Err("MCP call configuration is invalid".into());
     }
     let timeout = std::time::Duration::from_millis(timeout_ms.unwrap_or(30_000).clamp(1_000, 120_000));
-    with_stdio_client(executable, arguments, working_directory, |peer| async move {
-        let request = CallToolRequestParams::new(tool_name).with_arguments(tool_arguments);
-        let result = tokio::time::timeout(timeout, peer.call_tool(request))
-            .await
-            .map_err(|_| "MCP tool call timed out".to_string())?
-            .map_err(|error| format!("MCP tool call failed: {error}"))?;
-        serde_json::to_value(result).map_err(|error| error.to_string())
-    })
-    .await
+    let request = CallToolRequestParams::new(tool_name).with_arguments(tool_arguments);
+    call_mcp_tool(McpConnection::Stdio(executable, arguments, working_directory), session_scope, request, timeout).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn reuses_stdio_mcp_within_a_chat_and_isolates_other_chats() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/pi");
+        let node = root.join(if cfg!(windows) { "node.exe" } else { "node" });
+        if !node.is_file() {
+            return;
+        }
+        let fixture = r#"
+            let calls = 0;
+            require("node:readline").createInterface({input: process.stdin}).on("line", line => {
+                const request = JSON.parse(line);
+                if (request.id === undefined) return;
+                const result = request.method === "initialize"
+                    ? {protocolVersion: request.params.protocolVersion, capabilities: {tools: {}}, serverInfo: {name: "fixture", version: "1"}}
+                    : {content: [{type: "text", text: String(++calls)}]};
+                process.stdout.write(JSON.stringify({jsonrpc: "2.0", id: request.id, result}) + "\n");
+            });
+        "#;
+        let connection = McpConnection::Stdio(
+            node.to_string_lossy().into_owned(),
+            vec!["-e".to_string(), fixture.to_string()],
+            None,
+        );
+        let run = |scope: &str| call_mcp_tool(
+            connection.clone(),
+            Some(scope.to_string()),
+            rmcp::model::CallToolRequestParams::new("fixture"),
+            std::time::Duration::from_secs(5),
+        );
+        let first = run("mcp-test-chat-a").await;
+        let second = run("mcp-test-chat-a").await;
+        let other = run("mcp-test-chat-b").await;
+        clear_idle_mcp_clients();
+        assert_eq!(first.unwrap()["content"][0]["text"], "1");
+        assert_eq!(second.unwrap()["content"][0]["text"], "2");
+        assert_eq!(other.unwrap()["content"][0]["text"], "1");
+    }
+
     #[test]
     fn rejects_archive_traversal_paths() {
         assert!(safe_relative(Path::new("../SKILL.md")).is_err());

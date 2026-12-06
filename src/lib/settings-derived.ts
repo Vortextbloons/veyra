@@ -14,10 +14,10 @@ export function getMemoryMode(enabled: boolean, backgroundJobsEnabled: boolean):
 }
 
 /**
- * The two standard result choices, mapped onto the existing search flags so
+ * Result choices map onto the existing search flags so
  * preferences saved before this UI change keep their behavior.
  */
-export type SearchResultStyle = "quick" | "read";
+export type SearchResultStyle = "quick" | "first-page" | "read";
 
 export function getResultStyle(
   speedPreset: WebSearchSpeedPreset,
@@ -25,7 +25,8 @@ export function getResultStyle(
 ): SearchResultStyle {
   // Snippets-only normal mode is treated as Quick results until the user picks
   // a style; selecting it writes the full fast preset.
-  return speedPreset === "fast" || !fetchEnabled ? "quick" : "read";
+  if (speedPreset === "fast" || !fetchEnabled) return "quick";
+  return speedPreset === "first-page" ? "first-page" : "read";
 }
 
 export function applyResultStyle(
@@ -33,7 +34,7 @@ export function applyResultStyle(
 ): { speedPreset: WebSearchSpeedPreset; fetchEnabled: boolean } {
   return style === "quick"
     ? { speedPreset: "fast", fetchEnabled: false }
-    : { speedPreset: "normal", fetchEnabled: true };
+    : { speedPreset: style === "first-page" ? "first-page" : "normal", fetchEnabled: true };
 }
 
 export type UpdateActionState = {

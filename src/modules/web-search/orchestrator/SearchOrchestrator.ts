@@ -118,6 +118,7 @@ export async function runSearch(
     const projectSettings = projectRecord?.settings;
 
     const isFast = settings.webSearchSpeedPreset === "fast";
+    const firstPage = settings.webSearchSpeedPreset === "first-page";
 
     const fetchEnabled = isFast
       ? false
@@ -157,7 +158,7 @@ export async function runSearch(
     };
     let fetchFailed = false;
 
-    const maxResults = isFast ? 3 : Math.min(12, settings.webSearchMaxResults ?? 8);
+    const maxResults = isFast || firstPage ? 3 : Math.min(12, settings.webSearchMaxResults ?? 8);
     const provider = new DonSeTchProvider({
       id: "donsetch-default",
       name: "DonSeTch",
@@ -165,7 +166,7 @@ export async function runSearch(
     });
     const directLimit = Math.min(3, maxResults);
     const generalSearch = !request.intent || request.intent === "general";
-    const direct = isFast
+    const direct = isFast || firstPage
       ? { arxiv: false, wikipedia: false }
       : resolveDirectSearchProviders({
           advancedSearchBundleEnabled: settings.advancedSearchBundleEnabled,
@@ -205,7 +206,7 @@ export async function runSearch(
           maxResults: directLimit,
         })
       : null;
-    const wikipediaFallback = !isFast && generalSearch &&
+    const wikipediaFallback = !isFast && !firstPage && generalSearch &&
       settings.advancedSearchBundleEnabled && settings.bundleWikipediaSearch;
     const wikipediaProvider = direct.wikipedia || wikipediaFallback
       ? new WikipediaProvider({
@@ -266,6 +267,7 @@ export async function runSearch(
       advancedSearchBundleEnabled: settings.advancedSearchBundleEnabled,
       batchGraceSecs: 0,
       maxAttempts: 1,
+      ...(firstPage ? { firstReadablePage: true } : {}),
     };
 
     const runFetch = async (urls: string[]): Promise<FetchedPageSummary[]> => {

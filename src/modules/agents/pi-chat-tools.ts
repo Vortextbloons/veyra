@@ -268,7 +268,7 @@ export function createPiChatTools(options: {
       const grant = findCapabilityGrant(state.grants, { serverId: resolved.server.id, capabilityId, projectId, chatId: scopeId, capabilityFingerprint: resolved.server.capabilityFingerprint });
       if (!grant) throw new Error("MCP permission required. Allow this capability in Settings > Extensions before retrying.");
       if (grant.usesRemaining !== undefined) state.consumeGrant(grant.id);
-      const result = await invokeMcpTool(resolved.server, resolved.toolName, call.arguments);
+      const result = await invokeMcpTool(resolved.server, resolved.toolName, call.arguments, sessionId);
       if (signal.aborted) return undefined;
       const serialized = JSON.stringify(result) ?? "null";
       if (serialized.length <= 60_000) return serialized;

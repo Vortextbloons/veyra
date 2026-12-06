@@ -94,6 +94,26 @@ beforeEach(() => {
 });
 
 describe("search orchestration hardening", () => {
+  it("asks the page reader to stop after the first usable page and keeps the other snippets", async () => {
+    mocks.settings.webSearchSpeedPreset = "first-page";
+    mocks.fetch.mockResolvedValue([{
+      url: "https://example.com/1",
+      status: "ok",
+      content: "This page contains the first available readable evidence for browser releases.",
+    }]);
+    const bundle = await runSearch("browser releases");
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      ["https://example.com/0", "https://example.com/1", "https://example.com/2"],
+      3,
+      expect.any(Number),
+      expect.any(Number),
+      expect.objectContaining({ firstReadablePage: true }),
+    );
+    expect(bundle.sources).toHaveLength(3);
+    expect(bundle.fetchedPages).toHaveLength(1);
+    expect(bundle.contextBlock).toContain("Useful evidence");
+  });
+
   it("forwards intent to the engine and records the active lane", async () => {
     const bundle = await runSearch("latest browser releases", {
       request: { query: "latest browser releases", intent: "news" },

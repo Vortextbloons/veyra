@@ -13,10 +13,12 @@ describe("settings choice migration", () => {
     expect(getResultStyle("fast", true)).toBe("quick");
     expect(getResultStyle("normal", false)).toBe("quick");
     expect(getResultStyle("normal", true)).toBe("read");
+    expect(getResultStyle("first-page", true)).toBe("first-page");
   });
 
   it("writes the full preset when a result style is chosen", () => {
     expect(applyResultStyle("quick")).toEqual({ speedPreset: "fast", fetchEnabled: false });
     expect(applyResultStyle("read")).toEqual({ speedPreset: "normal", fetchEnabled: true });
+    expect(applyResultStyle("first-page")).toEqual({ speedPreset: "first-page", fetchEnabled: true });
   });
 });

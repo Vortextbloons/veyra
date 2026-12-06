@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 use tokio::sync::Semaphore;
@@ -473,6 +473,7 @@ pub async fn fetch_and_extract_pages(
     advanced_search_bundle_enabled: Option<bool>,
     batch_grace_secs: Option<u64>,
     max_attempts: Option<u32>,
+    first_readable_page: Option<bool>,
 ) -> Result<Vec<FetchedPage>, String> {
     ensure_network_access()?;
     let cache_dir = if bypass_cache.unwrap_or(false) {
@@ -499,12 +500,13 @@ pub async fn fetch_and_extract_pages(
     // whole batch: retries and redirect hops share it.
     let deadline = Instant::now() + Duration::from_secs(timeout + grace_secs);
 
-    let mut tasks = Vec::with_capacity(urls.len());
-    for url in urls {
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut pending = std::collections::HashMap::with_capacity(urls.len());
+    for (index, url) in urls.into_iter().enumerate() {
         let permit_source = semaphore.clone();
         let cache_dir = cache_dir.clone();
         let url_for_error = url.clone();
-        let handle = tokio::spawn(async move {
+        let handle = tasks.spawn(async move {
             // An expired deadline must fail immediately; queued tasks must not
             // acquire a permit or get a fresh allowance to run anyway.
             let budget = deadline.saturating_duration_since(Instant::now());
@@ -545,30 +547,54 @@ pub async fn fetch_and_extract_pages(
                 )),
             }
         });
-        tasks.push((url_for_error, handle));
+        pending.insert(handle.id(), (index, url_for_error));
     }
+    collect_fetched_pages(
+        tasks, pending, first_readable_page.unwrap_or(false), max_chars, &cache_dir,
+    ).await
+}
 
+async fn collect_fetched_pages(
+    mut tasks: tokio::task::JoinSet<Option<FetchedPage>>,
+    mut pending: std::collections::HashMap<tokio::task::Id, (usize, String)>,
+    first_readable_page: bool,
+    max_chars: usize,
+    cache_dir: &Path,
+) -> Result<Vec<FetchedPage>, String> {
     let mut results = Vec::with_capacity(tasks.len());
-    for (url, task) in tasks {
-        match task.await {
-            Ok(Some(page)) => results.push(page),
-            Ok(None) => {}
+    while let Some(result) = tasks.join_next_with_id().await {
+        match result {
+            Ok((id, Some(page))) => {
+                let (index, _) = pending.remove(&id).expect("fetch task was registered");
+                let readable = page.status == "ok"
+                    && page.content.as_ref().is_some_and(|text| !text.trim().is_empty());
+                results.push((index, page));
+                if first_readable_page && readable {
+                    // Dropping the JoinSet cancels the remaining page requests.
+                    break;
+                }
+            }
+            Ok((id, None)) => {
+                pending.remove(&id);
+            }
             Err(e) if e.is_panic() => {
+                let (index, url) = pending.remove(&e.id()).expect("fetch task was registered");
                 eprintln!("[web_fetch] fetch panicked for {url}: {e}");
-                results.push(make_error_page(
+                results.push((index, make_error_page(
                     &url,
                     max_chars,
                     "extraction",
                     "Page extraction failed unexpectedly",
-                    &cache_dir,
-                ));
+                    cache_dir,
+                )));
             }
             Err(e) => {
                 return Err(format!("Fetch task failed: {e}"));
             }
         }
     }
-    Ok(results)
+    results.sort_unstable_by_key(|(index, _)| *index);
+    Ok(results.into_iter().map(|(_, page)| page).collect())
 }
 
 #[tauri::command]
@@ -589,6 +615,35 @@ pub fn get_web_fetch_cache_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn first_readable_page_releases_a_slower_higher_ranked_fetch() {
+        let slow = "https://example.com/slow";
+        let fast = "https://example.com/fast";
+        let mut tasks = tokio::task::JoinSet::new();
+        let slow_task = tasks.spawn(std::future::pending());
+        let fast_task = tasks.spawn(async move {
+            Some(FetchedPage {
+                url: fast.to_string(),
+                status: "ok".to_string(),
+                title: None,
+                content: Some("Readable evidence".to_string()),
+                error_reason: None,
+                source_type: None,
+                extraction_method: None,
+            })
+        });
+        let pending = [
+            (slow_task.id(), (0, slow.to_string())),
+            (fast_task.id(), (1, fast.to_string())),
+        ].into_iter().collect();
+        let pages = tokio::time::timeout(
+            Duration::from_secs(1),
+            collect_fetched_pages(tasks, pending, true, 1_000, Path::new("")),
+        ).await.expect("the first page should release the batch").unwrap();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].url, fast);
+    }
 
     #[test]
     fn resolves_relative_and_absolute_redirects() {

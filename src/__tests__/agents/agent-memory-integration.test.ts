@@ -109,7 +109,8 @@ describe("agent memory integration", () => {
         projectPath: "", model: "test-model", prompt: "Stream a reply",
       });
       const reply = useAgentStore.getState().sessions[0].events.find((item) => item.title === "Pi stream");
-      expect(publications).toBe(3);
+      // Start, immediate first text, batched tail, and completion.
+      expect(publications).toBe(4);
       expect(reply?.detail).toBe("x".repeat(100));
     } finally {
       unsubscribe();
@@ -166,10 +167,14 @@ describe("agent memory integration", () => {
         });
         vi.advanceTimersByTime(300);
         emitDelta("thinking_delta");
+        expect(useAgentStore.getState().sessions[0].events.at(-1)?.detail).toBe("text");
         vi.advanceTimersByTime(1000);
         emitUsage(100);
         vi.advanceTimersByTime(5000);
         emitDelta("text_delta");
+        expect(useAgentStore.getState().sessions[0].events.at(-1)).toMatchObject({
+          type: "output", detail: "text",
+        });
         vi.advanceTimersByTime(2000);
         emitUsage(80);
         vi.advanceTimersByTime(5000);

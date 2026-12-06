@@ -297,7 +297,7 @@ function patchSession(
   );
 }
 
-const STREAM_UPDATE_INTERVAL_MS = 48;
+const STREAM_UPDATE_INTERVAL_MS = 24;
 const MIN_DECODE_WINDOW_MS = 250;
 
 function isStreamingDelta(event: AgentEvent): boolean {
@@ -706,6 +706,8 @@ export const useAgentStore = create<AgentStore>()(
           const piStartedAt = performance.now();
           let callStartedAt = piStartedAt;
           let firstTokenMs: number | undefined;
+          let receivedText = false;
+          let receivedReasoning = false;
           let decodedTokens = 0;
           let decodeMs = 0;
           const result = await runPiAgent(
@@ -741,6 +743,8 @@ export const useAgentStore = create<AgentStore>()(
               if (!parsedEvent || abortController.signal.aborted) return;
               if (parsedEvent.type === "status" && parsedEvent.title === "Model call started") {
                 callStartedAt = performance.now();
+                receivedText = false;
+                receivedReasoning = false;
                 return;
               }
               if (isStreamingDelta(parsedEvent)) {
@@ -749,6 +753,13 @@ export const useAgentStore = create<AgentStore>()(
                 firstTokenMs ??= Math.round(now - piStartedAt);
                 if (pendingDelta && pendingDelta.type !== parsedEvent.type) flushDelta();
                 liveDecodeMeter.sample(parsedEvent.detail ?? "");
+                const firstOfKind = parsedEvent.type === "output" ? !receivedText : !receivedReasoning;
+                if (firstOfKind) {
+                  if (parsedEvent.type === "output") receivedText = true;
+                  else receivedReasoning = true;
+                  publishEvent(parsedEvent);
+                  return;
+                }
                 if (pendingDelta) {
                   pendingDelta.detail = (pendingDelta.detail ?? "") + parsedEvent.detail;
                   pendingDelta.at = parsedEvent.at;

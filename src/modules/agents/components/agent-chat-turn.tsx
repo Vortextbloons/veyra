@@ -2,7 +2,6 @@ import { lazy, memo, Suspense } from "react";
 import { Loader2 } from "lucide-react";
 import type { AgentChatTurnModel } from "@/modules/agents/agent-chat-turns";
 import { AgentActivityCard } from "@/modules/agents/components/agent-output-view";
-import { TypewriterMarkdown } from "@/modules/agents/components/typewriter-markdown";
 import { MessageBubble } from "@/modules/chat/components/message-bubble";
 import { ArtifactBlock, InlineHtmlPreview } from "@/modules/chat/components/artifact-block";
 import { normalizeArtifact } from "@/modules/chat/artifact";
@@ -90,12 +89,10 @@ export const AgentChatTurn = memo(function AgentChatTurn({
               <Loader2 className="size-3.5 animate-spin text-[var(--color-accent)]" />
               <span>Thinking...</span>
             </div>
-          ) : isError ? (
+          ) : (
             <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed">
               {turn.content}
             </pre>
-          ) : (
-            <TypewriterMarkdown content={turn.content} enabled={turn.animate === true} />
           )}
         </div>
       </div>

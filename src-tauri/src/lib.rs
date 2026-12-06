@@ -556,6 +556,7 @@ pub fn run() {
                         state.lock_all();
                     }
                     agents::commands::stop_all_pi_agents();
+                    extensions::commands::clear_idle_mcp_clients();
                     agents::reasoning::stop_reasoning_worker();
                     if let Some(state) =
                         app_handle.try_state::<web_search::engine::SearchEngineState>()

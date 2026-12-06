@@ -93,6 +93,7 @@ export async function invokeFetchAndExtractPages(
     batchGraceSecs?: number;
     maxAttempts?: number;
     bypassCache?: boolean;
+    firstReadablePage?: boolean;
   },
 ): Promise<FetchedPage[]> {
   const cacheDir = await cacheDirPath();
@@ -106,6 +107,7 @@ export async function invokeFetchAndExtractPages(
     advancedSearchBundleEnabled: options?.advancedSearchBundleEnabled ?? null,
     ...(options?.batchGraceSecs != null ? { batchGraceSecs: options.batchGraceSecs } : {}),
     ...(options?.maxAttempts != null ? { maxAttempts: options.maxAttempts } : {}),
+    ...(options?.firstReadablePage ? { firstReadablePage: true } : {}),
   };
   if (request.bypassCache) return invoke<FetchedPage[]>("fetch_and_extract_pages", request);
 

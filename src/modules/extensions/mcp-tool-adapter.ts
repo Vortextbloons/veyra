@@ -38,8 +38,9 @@ export function resolveMcpTool(servers: McpServerRecord[], name: string): { serv
   return undefined;
 }
 
-export async function invokeMcpTool(server: McpServerRecord, toolName: string, arguments_: Record<string, unknown>): Promise<unknown> {
-  if (server.transport === "streamable_http" && server.endpoint) return invoke("call_streamable_http_mcp", { endpoint: server.endpoint, toolName, arguments: arguments_, timeoutMs: server.timeoutMs });
-  if (server.transport === "stdio" && server.executable) return invoke("call_stdio_mcp", { executable: server.executable, arguments: server.arguments ?? [], workingDirectory: server.workingDirectory ?? null, toolName, toolArguments: arguments_, timeoutMs: server.timeoutMs });
+export async function invokeMcpTool(server: McpServerRecord, toolName: string, arguments_: Record<string, unknown>, sessionId: string): Promise<unknown> {
+  const sessionScope = JSON.stringify([sessionId, server.id, server.capabilityFingerprint]);
+  if (server.transport === "streamable_http" && server.endpoint) return invoke("call_streamable_http_mcp", { endpoint: server.endpoint, toolName, arguments: arguments_, timeoutMs: server.timeoutMs, sessionScope });
+  if (server.transport === "stdio" && server.executable) return invoke("call_stdio_mcp", { executable: server.executable, arguments: server.arguments ?? [], workingDirectory: server.workingDirectory ?? null, toolName, toolArguments: arguments_, timeoutMs: server.timeoutMs, sessionScope });
   throw new Error("This MCP transport is not ready for tool calls.");
 }

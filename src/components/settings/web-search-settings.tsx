@@ -23,6 +23,11 @@ const RESULT_STYLES: { id: SearchResultStyle; label: string; description: string
     description: "Three snippets, no page reading, and a smaller context budget. Best for a fast answer.",
   },
   {
+    id: "first-page",
+    label: "First available page",
+    description: "Read the first usable page from the top results and include snippets for the rest.",
+  },
+  {
     id: "read",
     label: "Read pages",
     description: "More results and the text of the top pages. Slower, but the model gets real page content.",
@@ -62,7 +67,7 @@ export function WebSearchSettings() {
             options={RESULT_STYLES}
             value={resultStyle}
             onChange={selectStyle}
-            columns={2}
+            columns={3}
           />
         </SettingsCard>
       </SettingsPanel>

@@ -12,7 +12,6 @@ export type AgentChatTurnModel = {
   toolArgs?: AgentEvent["toolArgs"];
   /** When the tool started, for the timestamp on compact activity rows. */
   at?: number;
-  animate?: boolean;
   averageTokensPerSecond?: number;
   /** Provider-qualified model id (e.g. "lmstudio/qwen2.5-7b"). */
   model?: string;
@@ -32,10 +31,6 @@ function isAssistantReplyTurn(turn: AgentChatTurnModel | undefined): turn is Age
     !turn.htmlPreview &&
     !turn.interactiveAnswer
   );
-}
-
-export function shouldAnimateAgentText(event: AgentEvent) {
-  return Date.now() - event.at < 60_000;
 }
 
 export function buildAgentChatTurns(
@@ -83,7 +78,6 @@ function projectAgentChatTurns(
         turns[turns.length - 1] = {
           ...last,
           content: previousEventType === "output" ? [last.content, content].filter(Boolean).join("\n\n") : content,
-          animate: last.animate || shouldAnimateAgentText(evt),
           averageTokensPerSecond: evt.averageTokensPerSecond ?? last.averageTokensPerSecond,
         };
       } else {
@@ -91,7 +85,6 @@ function projectAgentChatTurns(
           id: evt.id,
           role: "assistant",
           content,
-          animate: shouldAnimateAgentText(evt),
           averageTokensPerSecond: evt.averageTokensPerSecond,
           model,
         });

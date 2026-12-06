@@ -1,5 +1,23 @@
 import { MAX_INPUT_CHARS, EXECUTION_TIMEOUT_MS, type CodeExecutionResult } from "./sandbox";
 
+const WORKER_IDLE_MS = 30_000;
+let idleWorker: { worker: Worker; timer: ReturnType<typeof setTimeout> } | undefined;
+
+function releaseWorker(worker: Worker): void {
+  if (idleWorker) {
+    worker.terminate();
+    return;
+  }
+  worker.onmessage = null;
+  worker.onerror = null;
+  worker.onmessageerror = null;
+  const timer = setTimeout(() => {
+    idleWorker = undefined;
+    worker.terminate();
+  }, WORKER_IDLE_MS);
+  idleWorker = { worker, timer };
+}
+
 export function runJavaScript(args: Record<string, unknown>, signal: AbortSignal): Promise<CodeExecutionResult> {
   if (signal.aborted) return Promise.reject(new Error("Code execution cancelled"));
   if (typeof args.code !== "string" || !args.code.trim()) return Promise.reject(new Error("JavaScript code is required"));
@@ -7,14 +25,20 @@ export function runJavaScript(args: Record<string, unknown>, signal: AbortSignal
   const inputJson = JSON.stringify(args.input ?? null);
   if (args.code.length + inputJson.length > MAX_INPUT_CHARS) return Promise.reject(new Error("Code and input exceed the 1 MB text limit"));
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./execution.worker.ts", import.meta.url), { type: "module" });
+    const standby = idleWorker;
+    if (standby) {
+      clearTimeout(standby.timer);
+      idleWorker = undefined;
+    }
+    const worker = standby?.worker ?? new Worker(new URL("./execution.worker.ts", import.meta.url), { type: "module" });
     let finished = false;
     const finish = (error?: string, result?: CodeExecutionResult) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
-      worker.terminate();
+      if (!error && result) releaseWorker(worker);
+      else worker.terminate();
       if (error) reject(new Error(error));
       else if (result) resolve(result);
       else reject(new Error("Code execution returned no result"));

@@ -14,12 +14,18 @@ class FakeWorker {
 beforeEach(() => { vi.stubGlobal("Worker", FakeWorker); vi.useFakeTimers(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 describe("JavaScript worker lifecycle", () => {
-  it("returns results and terminates the worker", async () => {
+  it("reuses the worker after success and disposes it after an idle period", async () => {
     const result = runJavaScript({ code: "return input;", input: "file contents" }, new AbortController().signal);
     const worker = FakeWorker.latest;
     expect(worker.postMessage).toHaveBeenCalledWith({ code: "return input;", inputJson: '"file contents"' });
     worker.onmessage?.({ data: { result: { logs: [], result: "file contents" } } });
     await expect(result).resolves.toEqual({ logs: [], result: "file contents" });
+    expect(worker.terminate).not.toHaveBeenCalled();
+    const next = runJavaScript({ code: "return 2;" }, new AbortController().signal);
+    expect(FakeWorker.latest).toBe(worker);
+    worker.onmessage?.({ data: { result: { logs: [], result: 2 } } });
+    await expect(next).resolves.toEqual({ logs: [], result: 2 });
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(worker.terminate).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
