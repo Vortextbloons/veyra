@@ -5,6 +5,29 @@ All notable changes to Veyra are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-06
+
+Major release since [2.9.0](https://github.com/Vortextbloons/veyra/releases/tag/v2.9.0), unifying system prompt delivery to Pi, pooling idle MCP and JavaScript workers, adding a first-page search mode, and reorganizing Skills and MCP settings.
+
+### Added
+
+- **Skills in the settings sidebar** — Skills is now a regular settings tab, reachable from the sidebar and directly from skills deep links. Added **Import SKILL.md** for a single file up to 512 KB, with clearer import errors.
+- **MCP servers settings** — Skills and MCP share one **Skills & MCP** settings entry, with a new MCP servers section and access controls. Connected tools move out of Tools & access, and deep links and permission guidance are updated.
+- **First available page search** — A new result style cancels page reads after the first readable page instead of fetching every result.
+
+### Changed
+
+- **Unified Pi system prompt** — Veyra sends one composed system prompt to Pi instead of using `--system-prompt` / `--append-system-prompt` flags. Custom instructions replace Veyra's defaults when that option is on, otherwise they are appended after them, and Pi context files are always disabled. Prompt settings copy now describes replace mode as omitting Veyra's default instructions.
+- **Pooled MCP clients** — MCP clients are pooled per chat session, expire after 30 seconds idle, and are cleared on shutdown.
+- **Reusable JavaScript worker** — The QuickJS execution worker is reused between runs and terminated after 30 seconds idle rather than being recreated for each call.
+- **Streaming output** — The first streaming delta is published immediately, the rest are batched at 24 ms, and the typewriter animation is removed.
+- **Web search evidence** — Page fetches stop when a passage matches query terms, extraction shares the search deadline, and empty conversational searches retry once with a simplified query. Added a web-search regression script.
+- **Build and CI** — CI checks are simplified and the bundled search engine is cached for Windows releases. The Windows release workflow now reads its notes from the matching CHANGELOG.md section and fails when the tag has no section.
+
+### Fixed
+
+- **Model selector** — Fixed model name text rendering in the selector.
+
 ## [2.9.0] - 2026-12-05
 
 Minor release since [2.8.0](https://github.com/Vortextbloons/veyra/releases/tag/v2.8.0), consolidating the LM Studio client, hardening conversation storage and web search, and streamlining agent performance and settings navigation.
