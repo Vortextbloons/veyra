@@ -5,10 +5,7 @@ import { getProviderAdapter } from "@/lib/providers";
 import { useProviderStore } from "@/stores/provider-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { usePermissionStore } from "@/modules/permissions/permission-store";
-import { useExtensionsStore } from "@/modules/extensions/extensions-store";
-import { McpServerSettings } from "@/modules/extensions/components/mcp-server-settings";
 import {
-  MCP_PROTECTED_CAPABILITY_ID,
   PROJECT_FILE_TOOLS,
   permissionModeDescription,
   permissionModeLabel,
@@ -26,14 +23,8 @@ import {
   settingsButtonClass,
   settingsInputClass,
 } from "./settings-ui";
-import { useSettingsPageActions } from "./settings-actions-context";
 
 const MODE_ORDER: PermissionMode[] = ["ask", "auto", "full"];
-
-const TRANSPORT_FLAGS = [
-  ["stdio", "Local MCP servers", "Servers Veyra starts as a child process on this machine."],
-  ["streamableHttp", "Remote MCP servers", "Servers reached over HTTP from a remote host."],
-] as const;
 
 function ToolGroupRow({
   label,
@@ -81,7 +72,7 @@ function ToolGroupRow({
   );
 }
 
-/** Availability and approval for tool groups, plus connected tools and access rules. */
+/** Availability and approval for built-in tools, plus default access rules. */
 export function ToolsAndAccessSettings({ activeSection = "tools" }: { activeSection?: string }) {
   const permissionMode = useSettingsStore((state) => state.permissionMode);
   const setPermissionMode = useSettingsStore((state) => state.setPermissionMode);
@@ -102,17 +93,6 @@ export function ToolsAndAccessSettings({ activeSection = "tools" }: { activeSect
   const history = usePermissionStore((state) => state.history);
   const clearHistory = usePermissionStore((state) => state.clearHistory);
   const lastDecisions = useMemo(() => history.slice(0, 8), [history]);
-
-  const grants = useExtensionsStore((state) => state.grants);
-  const featureFlags = useExtensionsStore((state) => state.featureFlags);
-  const setFeatureFlag = useExtensionsStore((state) => state.setFeatureFlag);
-  const activeGrants = grants.filter((grant) => !grant.revokedAt && grant.decision === "allow").length;
-  const actions = useMemo(() => (
-    <span className="rounded-full border border-[var(--color-border)] px-3 py-1 text-[12px] text-[var(--color-text-dim)]">
-      {activeGrants} active {activeGrants === 1 ? "approval" : "approvals"}
-    </span>
-  ), [activeGrants]);
-  useSettingsPageActions(actions);
 
   const filesAvailable = PROJECT_FILE_TOOLS.every((id) => !disabledNativeToolIds.includes(id));
   const bashAvailable = !disabledNativeToolIds.includes("bash");
@@ -192,16 +172,6 @@ export function ToolsAndAccessSettings({ activeSection = "tools" }: { activeSect
               protectedToolIds={protectedToolIds}
               onApprovalChange={setApproval}
             />
-            <ToolGroupRow
-              label="MCP tools"
-              description="Tools exposed by connected MCP servers. Each server's own approvals are managed under Connected tools."
-              switchLabel="Allow MCP tools"
-              available={featureFlags.mcp}
-              onAvailabilityChange={(on) => setFeatureFlag("mcp", on)}
-              approvalIds={[MCP_PROTECTED_CAPABILITY_ID]}
-              protectedToolIds={protectedToolIds}
-              onApprovalChange={setApproval}
-            />
           </SettingsRows>
         </SettingsCard>
         {!filesAvailable && (
@@ -265,42 +235,6 @@ export function ToolsAndAccessSettings({ activeSection = "tools" }: { activeSect
 
       <SettingsSectionPane id="web-search" idPrefix="tools" active={activeSection === "web-search"}>
         <WebSearchSettings />
-      </SettingsSectionPane>
-
-      <SettingsSectionPane id="connected" idPrefix="tools" active={activeSection === "connected"}>
-      <SettingsPanel
-        title="Connected tools"
-        description="MCP servers add tools a chat can call. Inspect a server to manage its approvals and read its diagnostics."
-      >
-        <SettingsCard>
-          <div className="border-b border-[var(--color-border)] px-5 py-3">
-            <p className="text-[13px] font-medium text-white">Server transports</p>
-            <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--color-text-dim)]">
-              Turning a transport off removes it from new chat tool snapshots immediately.
-            </p>
-          </div>
-          <SettingsRows>
-            {TRANSPORT_FLAGS.map(([flag, label, description]) => (
-              <SettingRow key={flag} label={label} description={description} className="py-3.5">
-                <SettingsCheckbox
-                  label={label}
-                  checked={featureFlags[flag]}
-                  onChange={(next) => setFeatureFlag(flag, next)}
-                />
-              </SettingRow>
-            ))}
-          </SettingsRows>
-        </SettingsCard>
-        <div className="mt-4">
-          <McpServerSettings />
-        </div>
-        <div className="mt-3">
-          <SettingsCallout tone="info">
-            MCP servers connect through the local host service. Tools from a server only reach a chat
-            after you approve that capability.
-          </SettingsCallout>
-        </div>
-      </SettingsPanel>
       </SettingsSectionPane>
 
       <SettingsSectionPane id="decisions" idPrefix="tools" active={activeSection === "decisions"}>

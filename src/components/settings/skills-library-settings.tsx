@@ -87,7 +87,7 @@ export function SkillsLibrarySettings({ activeSection = "library" }: { activeSec
       </button>
     </>
   ), [activeCount, busy, importFolder]);
-  useSettingsPageActions(actions);
+  useSettingsPageActions(activeSection === "mcp" ? null : actions);
 
   const importDocument = (file: File) => run(async () => {
     if (file.size > 512 * 1024) throw new Error("SKILL.md exceeds the 512 KB limit.");
@@ -118,7 +118,7 @@ export function SkillsLibrarySettings({ activeSection = "library" }: { activeSec
 
   return (
     <div className="space-y-8">
-      {error && (
+      {error && activeSection !== "mcp" && (
         <SettingsCallout tone="danger" title="That did not work">
           {error}
         </SettingsCallout>

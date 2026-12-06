@@ -7,14 +7,30 @@ import {
 import { PAGES, SettingsPage } from "@/components/settings/settings-page";
 
 describe("settings section navigation", () => {
-  it("shows Skills in the normal sidebar and opens its library from a skills link", () => {
-    expect(renderToStaticMarkup(<SettingsPage />)).toContain('aria-label="Skills"');
+  it("shows Skills and MCP in one sidebar entry and opens the library from a skills link", () => {
+    expect(renderToStaticMarkup(<SettingsPage />)).toContain('aria-label="Skills &amp; MCP"');
 
     const markup = renderToStaticMarkup(<SettingsPage section="skills" />);
-    expect(markup).toContain('aria-current="page" aria-label="Skills"');
+    expect(markup).toContain('aria-current="page" aria-label="Skills &amp; MCP"');
+    expect(markup).toMatch(/id="settings-tab-skills-library"[^>]+aria-selected="true"/);
     expect(markup).toContain("New Skill");
     expect(markup).toContain("Import SKILL.md");
     expect(markup).toContain("Import ZIP");
+  });
+
+  it("opens server management under Skills and MCP and removes it from Tools and access", () => {
+    const mcp = renderToStaticMarkup(<SettingsPage section="mcp" />);
+    expect(mcp).toContain('aria-current="page" aria-label="Skills &amp; MCP"');
+    expect(mcp).toMatch(/id="settings-tab-skills-mcp"[^>]+aria-selected="true"/);
+    expect(mcp).toContain("Add server");
+    expect(mcp).toContain("Allow MCP tools");
+    expect(mcp).toContain("Local MCP servers");
+    expect(mcp).toContain("Remote MCP servers");
+
+    const tools = renderToStaticMarkup(<SettingsPage section="tools" />);
+    expect(tools).not.toContain("Connected tools");
+    expect(tools).not.toContain("Allow MCP tools");
+    expect(tools).not.toContain("Add server");
   });
 
   it("names each page and gives it a distinct set of sections", () => {
@@ -34,7 +50,6 @@ describe("settings section navigation", () => {
       "tools",
       "mode",
       "web-search",
-      "connected",
       "decisions",
     ]);
     for (const page of Object.values(PAGES)) {

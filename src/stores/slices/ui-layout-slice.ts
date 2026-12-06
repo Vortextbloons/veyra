@@ -1,6 +1,6 @@
 import type { StateCreator } from "zustand";
 
-export type SettingsSection = "main" | "skills" | "tools" | "chat";
+export type SettingsSection = "main" | "skills" | "mcp" | "tools" | "chat";
 
 export type UiLayoutSliceState = {
   activeNav: string;

@@ -18,6 +18,7 @@ import { ChatSettings } from "./chat-settings";
 import { ModelsSettings } from "./models-settings";
 import { ToolsAndAccessSettings } from "./tools-settings";
 import { SkillsLibrarySettings } from "./skills-library-settings";
+import { McpSettings } from "./mcp-settings";
 import {
   SettingsSectionTabs,
   type SettingsSectionItem,
@@ -65,13 +66,12 @@ export const PAGES: Record<PageId, PageMeta> = {
   },
   tools: {
     label: "Tools & access",
-    blurb: "Built-in tools, web search, and connected tools",
+    blurb: "Built-in tools, web search, and approval rules",
     icon: Wrench,
     sections: [
       { id: "tools", label: "Tools" },
       { id: "mode", label: "Default mode" },
       { id: "web-search", label: "Web search" },
-      { id: "connected", label: "Connected tools" },
       { id: "decisions", label: "Recent decisions" },
     ],
   },
@@ -87,22 +87,24 @@ export const PAGES: Record<PageId, PageMeta> = {
     ],
   },
   skills: {
-    label: "Skills",
-    blurb: "Reusable instructions you can apply to a message or pin to a chat",
+    label: "Skills & MCP",
+    blurb: "Manage reusable instructions and connected MCP servers",
     icon: FileCode2,
     sections: [
-      { id: "library", label: "Library" },
-      { id: "access", label: "Access" },
+      { id: "library", label: "Skill library" },
+      { id: "access", label: "Skill access" },
+      { id: "mcp", label: "MCP servers" },
     ],
   },
 };
 
 const TABS: PageId[] = ["app", "models", "chat", "tools", "skills", "privacy"];
 
-/** Which tab a deep link opens on,. */
+/** Which page a deep link opens. */
 const INITIAL_TAB_BY_SECTION: Record<SettingsSection, PageId> = {
   main: "app",
   skills: "skills",
+  mcp: "skills",
   tools: "tools",
   chat: "chat",
 };
@@ -117,7 +119,9 @@ export function SettingsPage({
   const [pageId, setPageId] = useState<PageId>(INITIAL_TAB_BY_SECTION[section]);
   // Keep the last section chosen on each page so switching pages and back does
   // not drop the user at the top of a long page.
-  const [activeSections, setActiveSections] = useState<Record<string, string>>({});
+  const [activeSections, setActiveSections] = useState<Partial<Record<PageId, string>>>(() =>
+    section === "mcp" ? { skills: "mcp" } : {},
+  );
   const [pageActions, setPageActions] = useState<ReactNode>(null);
   const page = PAGES[pageId];
   const activeSection = activeSections[pageId] ?? page.sections[0].id;
@@ -201,7 +205,10 @@ export function SettingsPage({
           </div>
           <div className="w-full px-8 pb-16 pt-6 max-[900px]:px-5">
             {pageId === "skills" ? (
-              <SkillsLibrarySettings activeSection={activeSection} />
+              <>
+                <SkillsLibrarySettings activeSection={activeSection} />
+                <McpSettings active={activeSection === "mcp"} />
+              </>
             ) : (
               <>
                 {pageId === "app" && <AppSettings activeSection={activeSection} />}

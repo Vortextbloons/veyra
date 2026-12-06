@@ -2,20 +2,85 @@ name: Windows Release
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/release-windows.yml'
+      - 'scripts/fetch-search-engine.mjs'
+      - 'scripts/search-engine/**'
     tags:
       - 'v*.*.*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: Build Windows installer
+  search-engine:
+    name: Prepare Windows search engine
     runs-on: windows-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Restore bundled search engine
+        id: search-cache
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/search-engine
+          key: veyra-search-engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-search-engine.mjs', 'scripts/search-engine/**') }}
+
+      - name: Setup Rust
+        if: steps.search-cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup MSVC environment
+        if: steps.search-cache.outputs.cache-hit != 'true'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Setup native search build tools
+        if: steps.search-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          choco install nasm --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "C:\Program Files\NASM" >> $env:GITHUB_PATH
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+
+      - name: Prepare bundled search engine
+        run: node scripts/fetch-search-engine.mjs
+
+      - name: Upload search engine for installer
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-search-engine
+          path: src-tauri/resources/search-engine
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  release:
+    name: Build Windows installer
+    if: github.ref_type == 'tag'
+    needs: search-engine
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download bundled search engine
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-search-engine
+          path: src-tauri/resources/search-engine
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -28,14 +93,6 @@ jobs:
 
       - name: Setup MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Setup native search build tools
-        shell: pwsh
-        run: |
-          choco install nasm --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "C:\Program Files\NASM" >> $env:GITHUB_PATH
-          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
