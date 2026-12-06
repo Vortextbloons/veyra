@@ -83,7 +83,7 @@ export function ModelSelector({
                 ref={searchRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search modelsΓÇª"
+                placeholder="Search models…"
                 className="w-full bg-transparent text-[12px] placeholder:text-[var(--color-text-dim)] focus:outline-none"
               />
             </div>
@@ -200,26 +200,26 @@ function ModelGroup({
               >
                 {m.name}
               </div>
-              <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--color-text-dim)]">
-                <span className="truncate">{m.provider}</span>
+              <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-[var(--color-text-dim)]">
+                <span className="min-w-0 truncate">{m.provider}</span>
                 {m.size && (
                   <>
-                    <span className="opacity-50">┬╖</span>
-                    <span className="font-mono">{m.size}</span>
+                    <span className="shrink-0 opacity-50">·</span>
+                    <span className="shrink-0 whitespace-nowrap font-mono">{m.size}</span>
                   </>
                 )}
                 {m.contextWindow && (
                   <>
-                    <span className="opacity-50">┬╖</span>
-                    <span className="font-mono">
+                    <span className="shrink-0 opacity-50">·</span>
+                    <span className="shrink-0 whitespace-nowrap font-mono">
                       {formatContextWindow(m.contextWindow)} ctx
                     </span>
                   </>
                 )}
                 {m.supportsImages && (
                   <>
-                    <span className="opacity-50">┬╖</span>
-                    <span>Vision</span>
+                    <span className="shrink-0 opacity-50">·</span>
+                    <span className="shrink-0 whitespace-nowrap">Vision</span>
                   </>
                 )}
               </div>

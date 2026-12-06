@@ -35,10 +35,9 @@ function parseDecision(answer) {
 }
 
 export default function (pi) {
-  // Override after Pi assembles its prompt, including runtime metadata.
-  if (process.env.VEYRA_REPLACE_SYSTEM_PROMPT === "1") {
-    pi.on("before_agent_start", async () => ({ systemPrompt: process.env.VEYRA_SYSTEM_PROMPT ?? "" }));
-  }
+  // Supply the exact Veyra prompt after Pi assembles its own runtime sections.
+  const systemPrompt = process.env.VEYRA_SYSTEM_PROMPT ?? "";
+  pi.on("before_agent_start", async () => ({ systemPrompt }));
   const tools = JSON.parse(process.env.VEYRA_CHAT_TOOLS || "[]");
   for (const { function: tool } of tools) {
     pi.registerTool({

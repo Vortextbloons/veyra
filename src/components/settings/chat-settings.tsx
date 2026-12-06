@@ -47,7 +47,7 @@ export function ChatSettings({ activeSection = "instructions" }: { activeSection
             />
             <p className="mt-2 text-[12px] leading-relaxed text-[var(--color-text-dim)]">
               {systemPromptReplacesDefault
-                ? "Sent as the only system prompt. Veyra's defaults and the runtime's built-in tool guidance are dropped, so tool use can become less reliable."
+                ? "Sent as the only system prompt. Veyra's default instructions are omitted."
                 : "Appended after Veyra's defaults. Leave empty to use Veyra's defaults only."}
             </p>
           </div>
@@ -57,7 +57,7 @@ export function ChatSettings({ activeSection = "instructions" }: { activeSection
             <SettingsRows>
               <SettingRow
                 label="Use instructions as the only system prompt"
-                description="Replaces the default prompt completely instead of adding to it. Tool guidance from Veyra's defaults is dropped too."
+              description="Use your custom instructions as the entire system prompt. This also removes Veyra's default tool guidance."
               >
                 <Toggle
                   ariaLabel="Use as the only system prompt"
@@ -71,8 +71,7 @@ export function ChatSettings({ activeSection = "instructions" }: { activeSection
         {systemPromptReplacesDefault && promptIsEmpty && (
           <div className="mt-3">
             <SettingsCallout tone="warning" title="No custom prompt yet">
-              The toggle is on but the box is empty, so chats run on the runtime's built-in prompt
-              with none of Veyra's defaults.
+              Chats will send an empty system prompt while this toggle is on and the box is empty.
             </SettingsCallout>
           </div>
         )}

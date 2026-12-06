@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { writeFileSync } from "node:fs";
 import { estimateTokens } from "@/lib/context";
 
 const settingsDefaults = {
@@ -94,6 +95,85 @@ beforeEach(() => {
 });
 
 describe("search orchestration hardening", () => {
+  it.each([
+    ["reset AtlasDB password", true],
+    ["AtlasDB versus DeltaDB replication", false],
+    ["current top 3 backup tools", false],
+  ])("selects the page-fetch strategy for %s", async (query, earlyExit) => {
+    await runSearch(query);
+    const options = mocks.fetch.mock.calls[0]?.[4];
+    expect(options.evidenceQuery).toBe(earlyExit ? query : undefined);
+    expect(options.batchBudgetMs).toBeLessThanOrEqual(3_000);
+  });
+
+  it("shares its deadline with extraction after slow discovery", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    try {
+      mocks.engine.mockImplementation(() => new Promise((resolve) => {
+        setTimeout(() => resolve([result("slow", 0)]), 11_000);
+      }));
+      mocks.fetch.mockImplementation(() => new Promise(() => {}));
+      const pending = runSearch("AtlasDB password reset");
+      const check = expect(pending).resolves.toMatchObject({ diagnostics: { degraded: true } });
+      await vi.advanceTimersByTimeAsync(12_000);
+      await check;
+      expect(mocks.fetch.mock.calls[0]?.[4]).toMatchObject({ batchBudgetMs: 900 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tries one shorter query when a conversational search finds nothing", async () => {
+    mocks.engine.mockResolvedValueOnce([]);
+    const bundle = await runSearch("Can you look up AtlasDB backups?");
+    expect(mocks.engine).toHaveBeenCalledTimes(2);
+    expect(bundle.diagnostics?.queries.map(({ query }) => query)).toEqual([
+      "Can you look up AtlasDB backups?", "AtlasDB backups",
+    ]);
+  });
+
+  it.each([
+    {
+      id: "docs",
+      query: "How do I reset AtlasDB passwords?",
+      stale: "AtlasDB passwords can only be reset through the legacy admin dashboard.",
+      evidence: "The AtlasDB passwords reset procedure uses the atlas identity reset command. The administration guide specifies this command for all supported versions.",
+      expected: "atlas identity reset",
+    },
+    {
+      id: "release",
+      query: "What is the current HarborKit release?",
+      stale: "HarborKit 4.0.0 is available now.",
+      evidence: "The current HarborKit release is 3.8.2. Version 4.0.0 was announced, and its downloads are scheduled for a future date.",
+      expected: "3.8.2",
+    },
+    {
+      id: "comparison",
+      query: "Compare Northwind and Southport battery life",
+      stale: "Southport battery life is longer, with 18 hours in our previews.",
+      evidence: "Under the same video playback test, Northwind battery life was 14 hours and Southport battery life was 11 hours. This was measured with devices set to the same brightness.",
+      expected: "14 hours and 11 hours, respectively",
+    },
+  ])("prioritizes matching page evidence for $id", async ({ id, query, stale, evidence, expected }) => {
+    const sourceUrl = `https://primary.example/${id}`;
+    mocks.settings.webSearchContextTokenLimit = 500;
+    mocks.engine.mockResolvedValue([
+      result("stale", 0, { snippet: `${stale} `.repeat(80) }),
+      result("primary", 1, { url: sourceUrl, title: "Primary documentation" }),
+    ]);
+    mocks.fetch.mockResolvedValue([{ url: sourceUrl, status: "ok", content: evidence }]);
+    const bundle = await runSearch(query);
+    const context = bundle.contextBlock ?? "";
+    expect(context).toContain(evidence);
+    expect(context.indexOf(sourceUrl)).toBeLessThan(context.indexOf("Snippet:"));
+    expect(bundle.tokenCount).toBeLessThanOrEqual(500);
+
+    const replayDir = process.env.VEYRA_SEARCH_REPLAY_DIR;
+    if (replayDir) {
+      writeFileSync(`${replayDir}/${id}.json`, JSON.stringify({ query, context, expected, sourceUrl }));
+    }
+  });
+
   it("asks the page reader to stop after the first usable page and keeps the other snippets", async () => {
     mocks.settings.webSearchSpeedPreset = "first-page";
     mocks.fetch.mockResolvedValue([{

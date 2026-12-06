@@ -30,7 +30,7 @@ export function buildProviderTools(options: {
       type: "function",
       function: {
         name: WEB_SEARCH_TOOL_NAME,
-        description: "Search the web for current information when the answer needs up-to-date facts.",
+        description: "Search the web for current or externally sourced facts. Cite source URLs for key claims, prefer matching page evidence over snippets, and say when the evidence does not establish an exact answer.",
         parameters: {
           type: "object",
           properties: {

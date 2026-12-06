@@ -141,18 +141,7 @@ describe("Pi native tool gate extension", () => {
 
 
 describe("Pi system prompt replacement", () => {
-  it("keeps Pi's default system prompt when replacement is disabled", async () => {
-    vi.stubEnv("VEYRA_REPLACE_SYSTEM_PROMPT", "0");
-    vi.stubEnv("VEYRA_SYSTEM_PROMPT", "User instructions.");
-    vi.stubEnv("VEYRA_CHAT_TOOLS", "[]");
-    try {
-      const handlers = new Map<string, () => Promise<unknown>>();
-      registerExtension({ registerTool: vi.fn(), on: (name: string, handler: () => Promise<unknown>) => handlers.set(name, handler) });
-      expect(handlers.has("before_agent_start")).toBe(false);
-    } finally { vi.unstubAllEnvs(); }
-  });
-  it.each(["Only my instructions.", ""])("overrides the assembled prompt exactly: %j", async (prompt) => {
-    vi.stubEnv("VEYRA_REPLACE_SYSTEM_PROMPT", "1");
+  it.each(["Veyra defaults.\n\nCustom instructions.", "Only my instructions.", "", undefined])("overrides the assembled prompt exactly: %j", async (prompt) => {
     vi.stubEnv("VEYRA_SYSTEM_PROMPT", prompt);
     vi.stubEnv("VEYRA_CHAT_TOOLS", "[]");
     try {
@@ -160,17 +149,8 @@ describe("Pi system prompt replacement", () => {
       registerExtension({registerTool: vi.fn(), on: (name: string, handler: () => Promise<unknown>) => handlers.set(name, handler)});
       const handler = handlers.get("before_agent_start");
       expect(handler).toBeDefined();
-      expect(await handler?.()).toEqual({systemPrompt: prompt});
+      expect(await handler?.()).toEqual({systemPrompt: prompt ?? ""});
       expect(handlers.has("tool_call")).toBe(true);
-    } finally { vi.unstubAllEnvs(); }
-  });
-  it("leaves normal prompt assembly intact", () => {
-    vi.stubEnv("VEYRA_REPLACE_SYSTEM_PROMPT", "0");
-    vi.stubEnv("VEYRA_CHAT_TOOLS", "[]");
-    try {
-      const on = vi.fn();
-      registerExtension({registerTool: vi.fn(), on});
-      expect(on.mock.calls.some(([name]) => name === "before_agent_start")).toBe(false);
     } finally { vi.unstubAllEnvs(); }
   });
 });

@@ -474,6 +474,8 @@ pub async fn fetch_and_extract_pages(
     batch_grace_secs: Option<u64>,
     max_attempts: Option<u32>,
     first_readable_page: Option<bool>,
+    evidence_query: Option<String>,
+    batch_budget_ms: Option<u64>,
 ) -> Result<Vec<FetchedPage>, String> {
     ensure_network_access()?;
     let cache_dir = if bypass_cache.unwrap_or(false) {
@@ -498,7 +500,10 @@ pub async fn fetch_and_extract_pages(
         .clamp(1, FETCH_MAX_ATTEMPTS);
     // One shared wall-clock budget keeps a single dead host from stalling the
     // whole batch: retries and redirect hops share it.
-    let deadline = Instant::now() + Duration::from_secs(timeout + grace_secs);
+    let batch_budget = Duration::from_secs(timeout + grace_secs);
+    let deadline = Instant::now()
+        + batch_budget_ms.map_or(batch_budget, |ms| batch_budget.min(Duration::from_millis(ms)));
+    let evidence_terms = evidence_query.as_deref().map(search_terms).unwrap_or_default();
 
     let mut tasks = tokio::task::JoinSet::new();
     let mut pending = std::collections::HashMap::with_capacity(urls.len());
@@ -550,14 +555,44 @@ pub async fn fetch_and_extract_pages(
         pending.insert(handle.id(), (index, url_for_error));
     }
     collect_fetched_pages(
-        tasks, pending, first_readable_page.unwrap_or(false), max_chars, &cache_dir,
+        tasks, pending, first_readable_page.unwrap_or(false), &evidence_terms, max_chars, &cache_dir,
     ).await
+}
+
+fn search_terms(query: &str) -> Vec<String> {
+    let mut terms: Vec<_> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|term| term.chars().count() >= 2)
+        .map(str::to_lowercase)
+        .filter(|term| !matches!(term.as_str(),
+            "what" | "who" | "where" | "how" | "is" | "are" | "the" | "a" | "an" |
+            "to" | "for" | "of" | "in" | "on" | "with" | "do" | "does" | "can" | "i"))
+        .take(16)
+        .collect();
+    terms.sort_unstable();
+    terms.dedup();
+    terms
+}
+
+fn has_matching_passage(content: &str, terms: &[String]) -> bool {
+    // A short query or matches scattered over a whole page provide weak evidence.
+    terms.len() >= 2 && content.split("\n\n").any(|passage| {
+        if !(60..=1_500).contains(&passage.len()) {
+            return false;
+        }
+        let lower = passage.to_lowercase();
+        let words: std::collections::HashSet<_> = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .collect();
+        terms.iter().all(|term| words.contains(term.as_str()))
+    })
 }
 
 async fn collect_fetched_pages(
     mut tasks: tokio::task::JoinSet<Option<FetchedPage>>,
     mut pending: std::collections::HashMap<tokio::task::Id, (usize, String)>,
     first_readable_page: bool,
+    evidence_terms: &[String],
     max_chars: usize,
     cache_dir: &Path,
 ) -> Result<Vec<FetchedPage>, String> {
@@ -566,10 +601,13 @@ async fn collect_fetched_pages(
         match result {
             Ok((id, Some(page))) => {
                 let (index, _) = pending.remove(&id).expect("fetch task was registered");
-                let readable = page.status == "ok"
-                    && page.content.as_ref().is_some_and(|text| !text.trim().is_empty());
+                let enough_evidence = page.status == "ok"
+                    && page.content.as_deref().is_some_and(|text| {
+                        (first_readable_page && !text.trim().is_empty())
+                            || has_matching_passage(text, evidence_terms)
+                    });
                 results.push((index, page));
-                if first_readable_page && readable {
+                if enough_evidence {
                     // Dropping the JoinSet cancels the remaining page requests.
                     break;
                 }
@@ -639,10 +677,67 @@ mod tests {
         ].into_iter().collect();
         let pages = tokio::time::timeout(
             Duration::from_secs(1),
-            collect_fetched_pages(tasks, pending, true, 1_000, Path::new("")),
+            collect_fetched_pages(tasks, pending, true, &[], 1_000, Path::new("")),
         ).await.expect("the first page should release the batch").unwrap();
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].url, fast);
+    }
+
+    #[test]
+    fn matches_query_terms_in_one_passage_without_partial_words() {
+        let terms = search_terms("How do I reset Atlas passwords?");
+        assert!(has_matching_passage(
+            "To reset Atlas passwords, open the account settings and choose the reset option.",
+            &terms,
+        ));
+        assert!(!has_matching_passage(
+            "The Atlas passwordstore supports a preset configuration for administrators.",
+            &terms,
+        ));
+        assert!(!has_matching_passage(
+            "To reset passwords, open the account settings and choose the reset option.\n\nAtlas is a product used by organizations of many different sizes.",
+            &terms,
+        ));
+    }
+
+    #[tokio::test]
+    async fn matching_passage_releases_batch_after_irrelevant_page() {
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut pending = std::collections::HashMap::new();
+        for (index, (url, content)) in [
+            ("https://example.com/slow", None),
+            ("https://example.com/unrelated", Some("This page describes account settings and tools for organization administrators.")),
+            ("https://example.com/matching", Some("To reset Atlas passwords, open the account settings and choose the reset option.")),
+        ].into_iter().enumerate() {
+            let task = tasks.spawn(async move {
+                let content = match content {
+                    Some(text) => {
+                        if url.ends_with("/matching") {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                        text
+                    }
+                    None => std::future::pending().await,
+                };
+                Some(FetchedPage {
+                    url: url.to_string(),
+                    status: "ok".to_string(),
+                    title: None,
+                    content: Some(content.to_string()),
+                    error_reason: None,
+                    source_type: None,
+                    extraction_method: None,
+                })
+            });
+            pending.insert(task.id(), (index, url.to_string()));
+        }
+        let terms = search_terms("reset Atlas passwords");
+        let pages = tokio::time::timeout(
+            Duration::from_secs(1),
+            collect_fetched_pages(tasks, pending, false, &terms, 1_000, Path::new("")),
+        ).await.expect("matching evidence should release the batch").unwrap();
+        assert!(pages.iter().any(|page| page.url == "https://example.com/unrelated"));
+        assert!(pages.iter().any(|page| page.url == "https://example.com/matching"));
     }
 
     #[test]

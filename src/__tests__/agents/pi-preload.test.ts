@@ -14,9 +14,13 @@ const runtime = resolve("src-tauri/resources/pi");
 const root = join(runtime, "node_modules/@earendil-works/pi-coding-agent");
 const node = join(runtime, process.platform === "win32" ? "node.exe" : "node");
 
-it.skipIf(!existsSync(node) || !existsSync(join(root, "dist/main.js")))(
-  "loads Pi before launch and streams the first RPC prompt with the turn's workspace and credentials",
-  async () => {
+it.skipIf(!existsSync(node) || !existsSync(join(root, "dist/main.js"))).each([
+  ["Veyra defaults plus custom instructions", "You are Veyra.\n\nUse compact answers."],
+  ["custom instructions only", "Use compact answers."],
+  ["an empty system prompt", ""],
+])(
+  "loads Pi before launch and sends %s to the provider",
+  async (_mode, systemPrompt) => {
     const directory = await mkdtemp(join(tmpdir(), "veyra-preload-"));
     const cwd = join(directory, "workspace");
     const requests: { auth?: string; body: string }[] = [];
@@ -71,8 +75,9 @@ it.skipIf(!existsSync(node) || !existsSync(join(root, "dist/main.js")))(
             expect(requests).toHaveLength(0);
             // The workspace is selected after module import.
             const args = ["--mode", "rpc", "--no-session", "--session-id", sessionId, "--thinking", "off",
-              "--no-extensions", "--extension", join(sources, "chat-tools.mjs"), "--provider", "fixture", "--model", "fixture"];
-            const env = { VEYRA_PI_API_KEY: "fixture-key", VEYRA_CHAT_TOOLS: "[]" };
+              "--no-extensions", "--no-context-files", "--extension", join(sources, "chat-tools.mjs"),
+              "--tools", "read", "--provider", "fixture", "--model", "fixture"];
+            const env = { VEYRA_PI_API_KEY: "fixture-key", VEYRA_CHAT_TOOLS: "[]", VEYRA_SYSTEM_PROMPT: systemPrompt };
             const frame = Buffer.from(JSON.stringify({ args, cwd, env }));
             const header = Buffer.alloc(4);
             header.writeUInt32LE(frame.length);
@@ -95,8 +100,15 @@ it.skipIf(!existsSync(node) || !existsSync(join(root, "dist/main.js")))(
         expect(text).toBe("Hello");
         expect(requests).toHaveLength(1);
         expect(requests[0]).toMatchObject({ auth: "Bearer fixture-key" });
-        expect(requests[0].body).toContain("Fixture workspace instructions");
-        expect(requests[0].body).toContain("Say hello.");
+        const body = JSON.parse(requests[0].body);
+        const systemMessages = body.messages.filter((message: { role: string }) =>
+          message.role === "system" || message.role === "developer");
+        expect(systemMessages.map((message: { content: string }) => message.content).join("")).toBe(systemPrompt);
+        expect(requests[0].body).not.toContain("Fixture workspace instructions");
+        expect(body.messages).toContainEqual(expect.objectContaining({
+          role: "user", content: [{ type: "text", text: "Say hello." }],
+        }));
+        expect(body.tools).toContainEqual(expect.objectContaining({ function: expect.objectContaining({ name: "read" }) }));
       } finally {
         lines.close();
         child.kill();

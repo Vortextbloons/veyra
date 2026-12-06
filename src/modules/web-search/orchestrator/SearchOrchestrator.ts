@@ -21,13 +21,27 @@ import {
 import { rankSearchPassages } from "../passage-ranker";
 import { canonicalUrlKey, isLikelyDuplicateResult } from "../url-utils";
 
-const PRIMARY_SEARCH_TIMEOUT_MS = 12_000;
+const SEARCH_TIMEOUT_MS = 12_000;
 const SUPPLEMENTARY_RESULT_WAIT_MS = 5_000;
 const DIRECT_PROVIDER_TIMEOUT_MS = 3_000;
 const PAGE_FETCH_MAX_SECS = 3;
 const FAST_CONTEXT_TOKEN_LIMIT = 1_500;
 const RECENCY_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
 const MAX_DEGRADATION_NOTES = 3;
+
+function canUseOnePage(query: string, intent?: SearchInput["intent"]): boolean {
+  if (intent && !["general", "code", "documentation"].includes(intent)) return false;
+  if (/\b(?:and|or|compare|comparison|versus|vs|rank(?:ing|ed)?|top|best|latest|current(?:ly)?|today|recent|newest|changed|changes|released?|price|cost|reviews?|alternatives?)\b/i.test(query)) return false;
+  return query.length <= 160 && !/[;\n]|\?.+\S/.test(query);
+}
+
+function simplifySearchQuery(query: string): string | undefined {
+  const simplified = query
+    .replace(/^(?:please\s+)?(?:can you |could you )?(?:find|look up|search for|tell me about)\s+/i, "")
+    .replace(/[?!]+$/, "")
+    .trim();
+  return simplified !== query.trim() && simplified.split(/\s+/).length >= 2 ? simplified : undefined;
+}
 
 type ProviderOutcome = { results: SearchResult[]; failed: boolean; error?: string };
 
@@ -179,10 +193,11 @@ export async function runSearch(
         });
 
     const startedAt = performance.now();
+    const remainingMs = () => Math.max(0, SEARCH_TIMEOUT_MS - (performance.now() - startedAt));
     assertActive(signal);
     const engineOutcomePromise: Promise<ProviderOutcome> = withSearchBudget(
       provider.search({ query, limit: request.limit ?? maxResults, intent: request.intent }),
-      PRIMARY_SEARCH_TIMEOUT_MS,
+      remainingMs(),
       "The local search engine",
       signal,
     ).then(
@@ -221,11 +236,12 @@ export async function runSearch(
       instance: { search(input: SearchInput): Promise<SearchResult[]>; lastError?: unknown } | null,
       label: string,
     ): Promise<ProviderOutcome> => {
-      if (!instance || signal?.aborted) return { results: [], failed: false };
+      const budget = Math.min(DIRECT_PROVIDER_TIMEOUT_MS, remainingMs());
+      if (!instance || signal?.aborted || budget <= 0) return { results: [], failed: false };
       try {
         const results = await withSearchBudget(
           instance.search({ query, limit: directLimit }),
-          DIRECT_PROVIDER_TIMEOUT_MS,
+          budget,
           label,
           signal,
         );
@@ -243,7 +259,7 @@ export async function runSearch(
       runDirect(arxivProvider, "ArXiv"),
       runDirect(direct.wikipedia ? wikipediaProvider : null, "Wikipedia"),
     ]);
-    const engineOutcome = await Promise.race([
+    let engineOutcome = await Promise.race([
       engineOutcomePromise,
       directOutcomes.then((outcomes): Promise<ProviderOutcome> => {
         if (!outcomes.some(({ results }) => results.length > 0)) return engineOutcomePromise;
@@ -257,6 +273,24 @@ export async function runSearch(
     ]);
     assertActive(signal);
     const [arxivOutcome, initialWikipediaOutcome] = await directOutcomes;
+    const queries = [{ query, lane: request.intent ?? "general" }];
+    // A cheaper query can recover an empty SERP without taking away the time
+    // reserved for opening sources. Keep successful searches on one lookup.
+    const simplified = !isFast && !firstPage && !engineOutcome.failed &&
+      engineOutcome.results.length === 0 && arxivOutcome.results.length === 0 &&
+      initialWikipediaOutcome.results.length === 0 ? simplifySearchQuery(query) : undefined;
+    const retryBudget = Math.min(2_000, remainingMs() - perPageTimeoutSecs * 1_000);
+    if (simplified && retryBudget >= 500) {
+      queries.push({ query: simplified, lane: request.intent ?? "general" });
+      const retry = await withSearchBudget(
+        provider.search({ query: simplified, limit: request.limit ?? maxResults, intent: request.intent }),
+        retryBudget,
+        "Search follow-up",
+        signal,
+      ).catch(() => []);
+      engineOutcome = { results: retry, failed: false };
+      assertActive(signal);
+    }
     const wikipediaOutcome = !direct.wikipedia && engineOutcome.results.length === 0
       ? await runDirect(wikipediaProvider, "Wikipedia")
       : initialWikipediaOutcome;
@@ -268,14 +302,24 @@ export async function runSearch(
       batchGraceSecs: 0,
       maxAttempts: 1,
       ...(firstPage ? { firstReadablePage: true } : {}),
+      ...(!firstPage && canUseOnePage(query, request.intent) ? { evidenceQuery: query } : {}),
     };
 
     const runFetch = async (urls: string[]): Promise<FetchedPageSummary[]> => {
       if (signal?.aborted || !fetchEnabled || urls.length === 0) return [];
+      const timeoutMs = Math.min(Math.floor(remainingMs()), perPageTimeoutSecs * 1_000 + 100);
+      if (timeoutMs <= 100) {
+        fetchFailed = true;
+        addNote("The search time budget was exhausted before pages could be fetched.");
+        return [];
+      }
       try {
         const pages = await withSearchBudget(
-          invokeFetchAndExtractPages(urls, urls.length, perPageTimeoutSecs, maxCharsPerSource, fetchOptions),
-          perPageTimeoutSecs * 1_000 + 100,
+          invokeFetchAndExtractPages(urls, urls.length, perPageTimeoutSecs, maxCharsPerSource, {
+            ...fetchOptions,
+            batchBudgetMs: timeoutMs - 100,
+          }),
+          timeoutMs,
           "Page extraction",
           signal,
         );
@@ -404,7 +448,7 @@ export async function runSearch(
       contextTokenLimit: tokenLimit,
       fetchedPages,
       diagnostics: {
-        queries: [{ query, lane: request.intent ?? "general" }],
+        queries,
         providerResultCounts,
         fused: false,
         fallbackUsed,
@@ -566,7 +610,11 @@ function buildContextBlock(
       : maxContentTokens;
 
   const sourceEntries: string[] = [];
-  for (const source of sources) {
+  const orderedSources = [...sources].sort((a, b) =>
+    Number(b.passages?.some((passage) => passage.lexicalScore > 0) ?? false) -
+    Number(a.passages?.some((passage) => passage.lexicalScore > 0) ?? false),
+  );
+  for (const source of orderedSources) {
     const page = fetchedByUrl.get(source.url) ?? fetchedByUrl.get(canonicalUrlKey(source.url));
     const publishedLine = source.publishedAt
       ? `Published: ${sanitizeEvidence(source.publishedAt, nonce)}\n`
@@ -598,7 +646,8 @@ function buildContextBlock(
     } else {
       const reason = page?.error_reason ?? "content not fetched";
       const prefix = page ? `[content unavailable: ${sanitizeEvidence(reason, nonce)}]\n` : "";
-      body = `${prefix}Snippet: ${sanitizeEvidence(source.snippet, nonce)}`;
+      const snippet = truncateToTokens(sanitizeEvidence(source.snippet, nonce), Math.min(200, equalShare));
+      body = `${prefix}Snippet: ${snippet}`;
       sourceEntries.push(
         `Source: ${sanitizeEvidence(source.title, nonce)}\n` +
           `URL: ${sanitizeEvidence(source.url, nonce)}\n` +
