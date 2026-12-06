@@ -4,9 +4,19 @@ import {
   SettingsSectionPane,
   SettingsSectionTabs,
 } from "@/components/settings/settings-ui";
-import { PAGES } from "@/components/settings/settings-page";
+import { PAGES, SettingsPage } from "@/components/settings/settings-page";
 
 describe("settings section navigation", () => {
+  it("shows Skills in the normal sidebar and opens its library from a skills link", () => {
+    expect(renderToStaticMarkup(<SettingsPage />)).toContain('aria-label="Skills"');
+
+    const markup = renderToStaticMarkup(<SettingsPage section="skills" />);
+    expect(markup).toContain('aria-current="page" aria-label="Skills"');
+    expect(markup).toContain("New Skill");
+    expect(markup).toContain("Import SKILL.md");
+    expect(markup).toContain("Import ZIP");
+  });
+
   it("names each page and gives it a distinct set of sections", () => {
     expect(Object.keys(PAGES)).toEqual([
       "app",

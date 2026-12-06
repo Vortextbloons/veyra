@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
@@ -159,6 +159,76 @@ pub(crate) fn validate_pi_agent_input(
 const AGENT_PROCESS_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
 const AGENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+// A standby Pi has loaded its CLI modules and is waiting for a launch frame.
+// It has no chat, tool configuration, or provider credentials and is used once.
+static STANDBY_PI: LazyLock<parking_lot::Mutex<Option<Child>>> =
+    LazyLock::new(|| parking_lot::Mutex::new(None));
+
+fn pipe_pi(command: &mut Command) {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::shared::process::hide_console(command);
+}
+
+fn kill_and_reap(mut child: Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+pub(crate) fn clear_standby_pi() {
+    if let Some(child) = STANDBY_PI.lock().take() {
+        kill_and_reap(child);
+    }
+}
+
+pub(crate) fn warm_standby_pi(cancelled: Option<&AtomicBool>) {
+    let mut slot = STANDBY_PI.lock();
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return;
+    }
+    if slot
+        .as_mut()
+        .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+    {
+        return;
+    }
+    if let Some(child) = slot.take() {
+        kill_and_reap(child);
+    }
+    if let Ok(mut command) = super::runtime::node_command() {
+        command.args(["--input-type=module", "-e", include_str!("pi-preload.mjs")]);
+        pipe_pi(&mut command);
+        *slot = command.spawn().ok();
+    }
+}
+
+fn launch_standby(args: &[String], cwd: &Path, env: &[(&str, &str)]) -> Option<Child> {
+    let mut child = STANDBY_PI.lock().take()?;
+    let launched = (|| -> Option<()> {
+        if child.try_wait().ok()?.is_some() {
+            return None;
+        }
+        let frame = serde_json::to_vec(&serde_json::json!({
+            "args": args,
+            "cwd": cwd,
+            "env": env.iter().copied().collect::<std::collections::BTreeMap<_, _>>(),
+        }))
+        .ok()?;
+        let stdin = child.stdin.as_mut()?;
+        let size = u32::try_from(frame.len()).ok()?.to_le_bytes();
+        stdin.write_all(&size).ok()?;
+        stdin.write_all(&frame).ok()
+    })();
+    if launched.is_some() {
+        Some(child)
+    } else {
+        kill_and_reap(child);
+        None
+    }
+}
+
 /// Built-in Pi tools Veyra may expose. Anything outside this set is ignored,
 /// so a caller cannot introduce a capability by naming it.
 const NATIVE_TOOL_NAMES: [&str; 7] = ["read", "bash", "edit", "write", "grep", "find", "ls"];
@@ -249,15 +319,34 @@ pub(crate) fn run_pi_agent_blocking(
         return Err("Agent run cancelled".into());
     }
 
-    let mut command = super::runtime::pi_command()?;
-    command.args(&args)
-        .env("VEYRA_PI_API_KEY", api_key)
-        .env("VEYRA_REPLACE_SYSTEM_PROMPT", if replace_system_prompt { "1" } else { "0" })
-        .env("VEYRA_SYSTEM_PROMPT", if replace_system_prompt { custom_system_prompt.trim() } else { "" })
-        .env("VEYRA_CHAT_TOOLS", serde_json::to_string(tools).unwrap_or_else(|_| "[]".to_string()))
-        .current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    crate::shared::process::hide_console(&mut command);
-    let mut child = command.spawn().map_err(|error| format!("Could not start bundled Pi: {error}"))?;
+    let tools_json = serde_json::to_string(tools).unwrap_or_else(|_| "[]".to_string());
+    let env = [
+        ("VEYRA_PI_API_KEY", api_key),
+        (
+            "VEYRA_REPLACE_SYSTEM_PROMPT",
+            if replace_system_prompt { "1" } else { "0" },
+        ),
+        (
+            "VEYRA_SYSTEM_PROMPT",
+            if replace_system_prompt {
+                custom_system_prompt.trim()
+            } else {
+                ""
+            },
+        ),
+        ("VEYRA_CHAT_TOOLS", tools_json.as_str()),
+    ];
+    let mut child = match launch_standby(&args, cwd, &env) {
+        Some(child) => child,
+        None => {
+            let mut command = super::runtime::pi_command()?;
+            command.args(&args).envs(env).current_dir(cwd);
+            pipe_pi(&mut command);
+            command
+                .spawn()
+                .map_err(|error| format!("Could not start bundled Pi: {error}"))?
+        }
+    };
 
     register_agent_process(session_id, child.id());
     if cancelled.load(Ordering::Relaxed) {
@@ -290,6 +379,10 @@ pub(crate) fn run_pi_agent_blocking(
             let mut buffer = String::new();
             while let Ok(1..) = reader.read_line(&mut buffer) {
                 let line = buffer.trim_end_matches(['\r', '\n']);
+                if line == r#"{"type":"veyra_preloaded"}"# {
+                    buffer.clear();
+                    continue;
+                }
                 let mut ended = false;
                 let line = if let Some(update) = compact_message_update(line) {
                     let Some(update) = update else {
@@ -443,6 +536,10 @@ pub(crate) fn run_pi_agent_blocking(
     } else {
         exit_status
     };
+
+    if ended_flag.load(Ordering::Relaxed) && exit_status.success() {
+        warm_standby_pi(Some(cancelled));
+    }
 
     Ok(PiAgentOutput {
         exit_status,

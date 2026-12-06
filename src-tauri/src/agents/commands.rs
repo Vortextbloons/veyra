@@ -8,8 +8,8 @@ use std::sync::{
 use tauri::Emitter;
 
 use super::pi_runner::{
-    resolve_thinking_level, run_pi_agent_blocking,
-    validate_pi_agent_input, PiRunFinishedEvent, PiRunResult, DEFAULT_NATIVE_TOOLS,
+    clear_standby_pi, resolve_thinking_level, run_pi_agent_blocking, validate_pi_agent_input,
+    warm_standby_pi, PiRunFinishedEvent, PiRunResult, DEFAULT_NATIVE_TOOLS,
 };
 use super::process::AGENT_CANCELLATION;
 use super::process::{kill_agent_process, kill_pid, RUNNING_AGENT_PIDS, RUNNING_AGENT_STDIN};
@@ -77,7 +77,11 @@ pub async fn check_pi_available() -> bool {
         let Ok(mut command) = super::runtime::pi_command() else { return false; };
         command.arg("--version").stdout(Stdio::null()).stderr(Stdio::null());
         crate::shared::process::hide_console(&mut command);
-        command.output().is_ok_and(|output| output.status.success())
+        let available = command.output().is_ok_and(|output| output.status.success());
+        if available {
+            warm_standby_pi(None);
+        }
+        available
     })
     .await
     .unwrap_or(false)
@@ -224,6 +228,7 @@ pub fn stop_all_pi_agents() {
     for flag in AGENT_CANCELLATION.lock().values() {
         flag.store(true, Ordering::Relaxed);
     }
+    clear_standby_pi();
     let pids = RUNNING_AGENT_PIDS
         .lock()
         .drain()

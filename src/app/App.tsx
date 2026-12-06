@@ -321,7 +321,7 @@ function App() {
             ariaLabel="Settings"
           >
             <Suspense fallback={null}>
-              <SettingsPage section={settingsSection} onClose={closeSettings} />
+              <SettingsPage key={settingsSection} section={settingsSection} onClose={closeSettings} />
             </Suspense>
           </DialogSurface>
       )}

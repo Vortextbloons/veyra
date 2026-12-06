@@ -1,8 +1,8 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useState, type ReactNode } from "react";
 import {
-  ArrowLeft,
   Cpu,
+  FileCode2,
   Globe2,
   MessageCircle,
   Settings,
@@ -11,7 +11,6 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useSettingsStore } from "@/stores/settings-store";
 import type { SettingsSection } from "@/stores/slices/ui-layout-slice";
 import { AppSettings } from "./general-settings";
 import { PrivacyDataSettings } from "./privacy-connectivity-settings";
@@ -25,8 +24,7 @@ import {
 } from "./settings-ui";
 import { SettingsActionsContext } from "./settings-actions-context";
 
-type SettingsTab = "app" | "models" | "chat" | "tools" | "privacy";
-type PageId = SettingsTab | "skills";
+type PageId = "app" | "models" | "chat" | "tools" | "skills" | "privacy";
 
 type PageMeta = {
   label: string;
@@ -89,9 +87,9 @@ export const PAGES: Record<PageId, PageMeta> = {
     ],
   },
   skills: {
-    label: "Manage skills",
+    label: "Skills",
     blurb: "Reusable instructions you can apply to a message or pin to a chat",
-    icon: Settings,
+    icon: FileCode2,
     sections: [
       { id: "library", label: "Library" },
       { id: "access", label: "Access" },
@@ -99,12 +97,12 @@ export const PAGES: Record<PageId, PageMeta> = {
   },
 };
 
-const TABS: SettingsTab[] = ["app", "models", "chat", "tools", "privacy"];
+const TABS: PageId[] = ["app", "models", "chat", "tools", "skills", "privacy"];
 
-/** Which tab a deep link opens on, including the standalone skills page. */
-const INITIAL_TAB_BY_SECTION: Record<SettingsSection, SettingsTab> = {
+/** Which tab a deep link opens on,. */
+const INITIAL_TAB_BY_SECTION: Record<SettingsSection, PageId> = {
   main: "app",
-  skills: "app",
+  skills: "skills",
   tools: "tools",
   chat: "chat",
 };
@@ -116,14 +114,11 @@ export function SettingsPage({
   section?: SettingsSection;
   onClose?: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>(INITIAL_TAB_BY_SECTION[section]);
+  const [pageId, setPageId] = useState<PageId>(INITIAL_TAB_BY_SECTION[section]);
   // Keep the last section chosen on each page so switching pages and back does
   // not drop the user at the top of a long page.
   const [activeSections, setActiveSections] = useState<Record<string, string>>({});
   const [pageActions, setPageActions] = useState<ReactNode>(null);
-  const openSettings = useSettingsStore((s) => s.openSettings);
-
-  const pageId: PageId = section === "skills" ? "skills" : activeTab;
   const page = PAGES[pageId];
   const activeSection = activeSections[pageId] ?? page.sections[0].id;
 
@@ -152,45 +147,34 @@ export function SettingsPage({
               </button>
             )}
           </div>
-          {section === "skills" ? (
-            <button
-              type="button"
-              onClick={() => openSettings("main")}
-              className="flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13.5px] text-[var(--color-text-dim)] transition-colors hover:bg-white/[0.04] hover:text-white max-[900px]:justify-center max-[900px]:px-2"
-            >
-              <ArrowLeft className="size-[17px] shrink-0" />
-              <span className="min-w-0 flex-1 truncate max-[900px]:hidden">All settings</span>
-            </button>
-          ) : (
-            <div className="space-y-1">
-              {TABS.map((tabId) => {
-                const tab = PAGES[tabId];
-                const selected = activeTab === tabId;
-                return (
-                  <button
-                    key={tabId}
-                    type="button"
-                    aria-current={selected ? "page" : undefined}
-                    aria-label={tab.label}
-                    title={tab.blurb}
-                    onClick={() => setActiveTab(tabId)}
-                    className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13.5px] transition-colors max-[900px]:justify-center max-[900px]:px-2 ${
-                      selected
-                        ? "bg-[var(--color-accent-soft)] font-medium text-white"
-                        : "text-[var(--color-text-dim)] hover:bg-white/[0.04] hover:text-white"
+          <div className="space-y-1">
+            {TABS.map((tabId) => {
+              const tab = PAGES[tabId];
+              const selected = pageId === tabId;
+              return (
+                <button
+                  key={tabId}
+                  type="button"
+                  aria-current={selected ? "page" : undefined}
+                  aria-label={tab.label}
+                  title={tab.blurb}
+                  onClick={() => setPageId(tabId)}
+                  className={`flex min-h-10 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13.5px] transition-colors max-[900px]:justify-center max-[900px]:px-2 ${
+                    selected
+                      ? "bg-[var(--color-accent-soft)] font-medium text-white"
+                      : "text-[var(--color-text-dim)] hover:bg-white/[0.04] hover:text-white"
+                  }`}
+                >
+                  <tab.icon
+                    className={`size-[17px] shrink-0 ${
+                      selected ? "text-[var(--color-accent)]" : "text-[var(--color-text-dim)]"
                     }`}
-                  >
-                    <tab.icon
-                      className={`size-[17px] shrink-0 ${
-                        selected ? "text-[var(--color-accent)]" : "text-[var(--color-text-dim)]"
-                      }`}
-                    />
-                    <span className="min-w-0 flex-1 truncate max-[900px]:hidden">{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                  />
+                  <span className="min-w-0 flex-1 truncate max-[900px]:hidden">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
           <p className="mt-auto hidden px-2.5 text-[11.5px] leading-relaxed text-[var(--color-text-dim)]/70 max-[900px]:hidden">
             Changes save automatically.
           </p>
@@ -220,11 +204,11 @@ export function SettingsPage({
               <SkillsLibrarySettings activeSection={activeSection} />
             ) : (
               <>
-                {activeTab === "app" && <AppSettings activeSection={activeSection} />}
-                {activeTab === "models" && <ModelsSettings activeSection={activeSection} />}
-                {activeTab === "chat" && <ChatSettings activeSection={activeSection} />}
-                {activeTab === "tools" && <ToolsAndAccessSettings activeSection={activeSection} />}
-                {activeTab === "privacy" && <PrivacyDataSettings activeSection={activeSection} />}
+                {pageId === "app" && <AppSettings activeSection={activeSection} />}
+                {pageId === "models" && <ModelsSettings activeSection={activeSection} />}
+                {pageId === "chat" && <ChatSettings activeSection={activeSection} />}
+                {pageId === "tools" && <ToolsAndAccessSettings activeSection={activeSection} />}
+                {pageId === "privacy" && <PrivacyDataSettings activeSection={activeSection} />}
               </>
             )}
           </div>

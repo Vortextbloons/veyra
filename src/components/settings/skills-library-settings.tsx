@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Copy, Download, FileCode2, FileUp, Pencil, Plus, Trash2 } from "lucide-react";
@@ -44,6 +44,7 @@ export function SkillsLibrarySettings({ activeSection = "library" }: { activeSec
   const setModelInvocationDefault = useSkillsStore((state) => state.setModelInvocationDefault);
   const setSkillModelInvocable = useSkillsStore((state) => state.setSkillModelInvocable);
 
+  const skillFileInput = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState<SkillRecord | null | "new">(null);
   const [inspecting, setInspecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +59,7 @@ export function SkillsLibrarySettings({ activeSection = "library" }: { activeSec
     try {
       await action();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "That action could not be completed.");
+      setError(cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "That action could not be completed.");
     } finally {
       setBusy(false);
     }
@@ -87,6 +88,13 @@ export function SkillsLibrarySettings({ activeSection = "library" }: { activeSec
     </>
   ), [activeCount, busy, importFolder]);
   useSettingsPageActions(actions);
+
+  const importDocument = (file: File) => run(async () => {
+    if (file.size > 512 * 1024) throw new Error("SKILL.md exceeds the 512 KB limit.");
+    const contents = await file.arrayBuffer();
+    const skillMd = new TextDecoder("utf-8", { fatal: true }).decode(contents);
+    await importSkill({ skillMd });
+  });
 
   const importZip = () => run(async () => {
     const path = await open({ multiple: false, title: "Select a Skill ZIP", filters: [{ name: "Skill package", extensions: ["zip"] }] });
@@ -121,9 +129,25 @@ export function SkillsLibrarySettings({ activeSection = "library" }: { activeSec
         title="Library"
         description="Enabled Skills appear in the composer picker when you type /. Disabled Skills stay in the library but cannot be used."
         actions={
-          <button type="button" disabled={busy} onClick={() => void importZip()} className={settingsButtonClass}>
-            Import ZIP
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <input
+              ref={skillFileInput}
+              type="file"
+              accept=".md"
+              hidden
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void importDocument(file);
+              }}
+            />
+            <button type="button" disabled={busy} onClick={() => skillFileInput.current?.click()} className={settingsButtonClass}>
+              Import SKILL.md
+            </button>
+            <button type="button" disabled={busy} onClick={() => void importZip()} className={settingsButtonClass}>
+              Import ZIP
+            </button>
+          </div>
         }
       >
         <SettingsCard>
