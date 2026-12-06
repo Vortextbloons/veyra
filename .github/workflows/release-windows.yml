@@ -110,6 +110,11 @@ jobs:
           $version = (Get-Content version.json | ConvertFrom-Json).version
           if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Release tag must match version.json (v$version)" }
 
+      - name: Read release notes from changelog
+        id: release-notes
+        shell: pwsh
+        run: node scripts/release-notes.mjs $env:GITHUB_REF_NAME
+
       - name: Run tests
         run: npm test
 
@@ -120,7 +125,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Veyra ${{ github.ref_name }}
-          releaseBody: Windows installer for Veyra ${{ github.ref_name }}.
+          releaseBody: ${{ steps.release-notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           args: --bundles nsis
