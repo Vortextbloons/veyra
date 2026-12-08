@@ -30,6 +30,7 @@ export type TauriSearchResponse = {
   result_count: number;
   engine: string;
   degraded: boolean;
+  weak?: boolean;
 };
 
 export type SearchEngineStatusKind = "stopped" | "starting" | "ready" | "failed";
@@ -46,11 +47,13 @@ export async function invokeWebSearch(
   query: string,
   limit: number,
   intent?: string,
+  deadlineMs?: number,
 ): Promise<TauriSearchResponse> {
   return invoke<TauriSearchResponse>("web_search", {
     query,
     limit,
     intent: intent ?? null,
+    ...(deadlineMs != null ? { deadlineMs } : {}),
   });
 }
 

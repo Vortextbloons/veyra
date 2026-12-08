@@ -259,11 +259,10 @@ pub(crate) fn make_error_page(
     reason: &str,
     cache_dir: &std::path::Path,
 ) -> FetchedPage {
-    // Timeouts and network blips say nothing about the page itself, so remember
-    // them only briefly instead of poisoning the URL for a full day.
+    // Failed reads can recover when the publisher or extraction settings change.
     let ttl_secs = match status {
-        "timeout" | "network" | "retry" => 5 * 60,
-        _ => 24 * 60 * 60,
+        "invalid_url" | "too_large" => 60 * 60,
+        _ => 60,
     };
     let entry = fetch_cache::CachedEntry {
         url: url.to_string(),
@@ -274,6 +273,7 @@ pub(crate) fn make_error_page(
         content: None,
         error_reason: Some(reason.to_string()),
         max_chars,
+        evidence: Default::default(),
     };
     if let Err(e) = fetch_cache::write(url, max_chars, &entry, cache_dir) {
         eprintln!("[web_fetch] cache write failed: {e}");
@@ -289,8 +289,7 @@ pub(crate) fn transient_error_page(url: &str, status: &str, reason: &str) -> Fet
         title: None,
         content: None,
         error_reason: Some(reason.to_string()),
-        source_type: None,
-        extraction_method: None,
+        evidence: Default::default(),
     }
 }
 

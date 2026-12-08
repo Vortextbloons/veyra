@@ -3,6 +3,7 @@ import { HTML_PREVIEW_TOOL_NAME } from "@/modules/chat/html-preview";
 import { SEARCH_INTENTS } from "@/modules/web-search/types";
 
 export const WEB_SEARCH_TOOL_NAME = "web_search";
+export const WEB_OPEN_TOOL_NAME = "web_open";
 // Deprecated document tool names. No longer registered; kept so stale
 // references resolve while document removal lands across the codebase.
 export const DOC_CREATE_TOOL_NAME = "doc_create";
@@ -18,6 +19,7 @@ export const USE_SKILL_TOOL_NAME = "use_skill";
 
 export function buildProviderTools(options: {
   webSearchEnabled: boolean;
+  webOpenEnabled?: boolean;
   codeExecutionEnabled: boolean;
   enhancedMode?: boolean;
   interactiveAnswersEnabled?: boolean;
@@ -30,22 +32,38 @@ export function buildProviderTools(options: {
       type: "function",
       function: {
         name: WEB_SEARCH_TOOL_NAME,
-        description: "Search the web for current or externally sourced facts. Cite source URLs for key claims, prefer matching page evidence over snippets, and say when the evidence does not establish an exact answer.",
+        description: "Find relevant web sources. Search for one subject, publisher, or dataset per query. For exact facts, charts, and comparisons, find the original publisher, then use web_open when available to read its report, table, or data export. Search snippets are discovery leads. Cite the sources that establish the claims.",
         parameters: {
           type: "object",
           properties: {
             query: {
               type: "string",
-              description: "A focused search query.",
+              description: "A focused query with the subject and decisive terms. Use site:publisher.example when the publisher is known. For data specify the metric, population, period, and format where useful.",
             },
             intent: {
               type: "string",
               enum: [...SEARCH_INTENTS],
               description:
-                "Search intent. Adds focused verticals: code repositories, papers, news, or encyclopedia results.",
+                "Search vertical. Use data for datasets, official tables, statistical reports, or values for a chart.",
             },
           },
           required: ["query"],
+          additionalProperties: false,
+        },
+      },
+    });
+    if (options.webOpenEnabled) tools.push({
+      type: "function",
+      function: {
+        name: WEB_OPEN_TOOL_NAME,
+        description: "Read a public source by exact URL, including pages, PDF reports, spreadsheets, CSV, TSV, and JSON exports. Follow relevant data links from publisher pages. For charts, use complete rows from the original source and check units, population, period, and coverage. State which values remain unverified.",
+        parameters: {
+          type: "object",
+          properties: {
+            url: { type: "string", description: "Exact public URL from the user or a source you found." },
+            query: { type: "string", description: "Optional question or terms to focus the page excerpt." },
+          },
+          required: ["url"],
           additionalProperties: false,
         },
       },

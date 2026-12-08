@@ -13,6 +13,7 @@ const TOOL_LABELS: Record<string, string> = {
   find: "Find files",
   ls: "List directory",
   web_search: "Web search",
+  web_open: "Open web source",
   code_execution: "Run code",
   create_artifact: "Create artifact",
   preview_html: "Display HTML preview",

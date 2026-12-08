@@ -10,12 +10,14 @@ const mocks = vi.hoisted(() => {
       removeItem: (key: string) => values.delete(key),
     },
   });
-  return { search: vi.fn(), execute: vi.fn(), invokeMcpTool: vi.fn(), resolveMcpTool: vi.fn() };
+  return { search: vi.fn(), open: vi.fn(), execute: vi.fn(), invokeMcpTool: vi.fn(), resolveMcpTool: vi.fn() };
 });
 vi.mock("@/lib/code-execution/runner", () => ({ runJavaScript: mocks.execute }));
 
 vi.mock("@/modules/web-search/orchestrator/SearchOrchestrator", () => ({
   runSearch: mocks.search,
+  openSearchSource: mocks.open,
+  canOpenSearchSource: () => true,
   buildSearchContextBlock: () => "evidence",
   resolveSearchContextTokenLimit: () => 1000,
 }));
@@ -53,6 +55,7 @@ function bridge(signal = new AbortController().signal) {
 describe("host tool permission gate", () => {
   beforeEach(() => {
     mocks.search.mockReset().mockResolvedValue({});
+    mocks.open.mockReset().mockResolvedValue("source evidence");
     mocks.execute.mockReset().mockResolvedValue({ logs: [], result: 2 });
     mocks.invokeMcpTool.mockReset().mockResolvedValue({ ok: true });
     mocks.resolveMcpTool.mockReset();
@@ -100,6 +103,17 @@ describe("host tool permission gate", () => {
     expect(result).toBe("evidence");
     expect(usePermissionStore.getState().pending).toHaveLength(0);
     expect(mocks.search).toHaveBeenCalledOnce();
+  });
+
+  it("applies an existing Web search permission to direct source reads", async () => {
+    useSettingsStore.setState({ protectedToolIds: ["web_search"] });
+    const url = "https://publisher.example/data.csv";
+    const call = bridge().handle(toolRequest("web_open", { url }));
+    await vi.waitFor(() => expect(usePermissionStore.getState().pending).toHaveLength(1));
+    expect(mocks.open).not.toHaveBeenCalled();
+    usePermissionStore.getState().acceptOnce(usePermissionStore.getState().pending[0].id);
+    await expect(call).resolves.toBe("source evidence");
+    expect(mocks.open).toHaveBeenCalledWith(url, expect.any(Object));
   });
 
   it("does not run a protected host tool until it is accepted", async () => {

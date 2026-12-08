@@ -17,6 +17,7 @@ export const SEARCH_INTENTS = [
   "documentation",
   "local",
   "discussion",
+  "data",
 ] as const;
 
 export type SearchIntent = (typeof SEARCH_INTENTS)[number];
@@ -32,6 +33,7 @@ export type SearchInput = {
   query: string;
   limit?: number;
   intent?: SearchIntent;
+  deadlineMs?: number;
 };
 
 export type SearchResult = {
@@ -57,6 +59,9 @@ export type FetchedPageSummary = {
   error_reason: string | null;
   source_type?: string | null;
   extraction_method?: string | null;
+  final_url?: string;
+  data_links?: Array<{ url: string; label: string }>;
+  truncated?: boolean;
 };
 
 /** Metadata about how a search source was fetched/extracted. */
@@ -94,6 +99,7 @@ export type SearchContextBundle = {
   contextBlock?: string;
   contextTokenLimit?: number;
   fetchedPages?: FetchedPageSummary[];
+  dataSearch?: boolean;
   diagnostics?: {
     queries: Array<{ query: string; lane: string }>;
     providerResultCounts: Record<string, number>;

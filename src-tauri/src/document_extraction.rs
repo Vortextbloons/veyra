@@ -89,9 +89,8 @@ pub(crate) fn extract_xlsx_text(bytes: &[u8]) -> Result<String, String> {
                         calamine::Data::DateTime(value) => format!("{value}"),
                         _ => String::new(),
                     })
-                    .filter(|value| !value.is_empty())
                     .collect::<Vec<_>>();
-                if !cells.is_empty() {
+                if cells.iter().any(|value| !value.is_empty()) {
                     sheet_text.push_str(&cells.join(" | "));
                     sheet_text.push('\n');
                 }

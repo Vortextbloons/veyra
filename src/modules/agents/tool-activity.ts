@@ -70,6 +70,10 @@ export function describeToolCall(
       const query = firstArg(args, ["query", "q", "search"], lines[0]);
       return query ? `Searched the web for ${query}` : "Searched the web";
     }
+    case "web_open": {
+      const url = firstArg(args, ["url"], lines[0]);
+      return url ? `Opened ${url}` : "Opened a web source";
+    }
     case "read": {
       const path = firstArg(args, ["path", "file", "filePath"], lines[0]);
       return `Read ${path ?? "file"}`;
@@ -95,7 +99,7 @@ export function describeToolCall(
   }
 }
 
-type ToolCategory = "search" | "web" | "read" | "write" | "shell" | "other";
+type ToolCategory = "search" | "web" | "web-read" | "read" | "write" | "shell" | "other";
 
 function toolCategory(title: string | undefined): ToolCategory {
   switch (title) {
@@ -104,6 +108,8 @@ function toolCategory(title: string | undefined): ToolCategory {
       return "search";
     case "web_search":
       return "web";
+    case "web_open":
+      return "web-read";
     case "read":
     case "ls":
       return "read";
@@ -125,6 +131,8 @@ function categoryPhrase(category: ToolCategory, count: number): string {
       return `searched code ${times}`;
     case "web":
       return `searched the web ${times}`;
+    case "web-read":
+      return `opened ${count} web ${count === 1 ? "source" : "sources"}`;
     case "read":
       return `read ${files}`;
     case "write":

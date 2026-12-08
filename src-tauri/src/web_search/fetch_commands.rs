@@ -6,15 +6,18 @@ use tokio::time::sleep;
 
 use crate::connectivity::commands::ensure_network_access;
 use crate::web_search::fetch_cache;
+use crate::web_search::fetch_data::DataFormat;
 use crate::web_search::fetch_documents::{
     fetch_office_document, handle_document, is_epub_url, is_office_url, OfficeKind,
 };
-use crate::web_search::fetch_html::extract_text_from_html_body;
+use crate::web_search::fetch_html::extract_html_evidence;
 use crate::web_search::fetch_qwen::handle_qwen_ai_blog;
 use crate::web_search::fetch_security::{
     client_for_target, resolve_validated_target, ssrf_check_with_deadline,
 };
-use crate::web_search::fetch_types::{FetchFailure, FetchRequest, FetchedPage, MAX_BODY_BYTES};
+use crate::web_search::fetch_types::{
+    FetchFailure, FetchRequest, FetchedPage, PageEvidence, MAX_BODY_BYTES,
+};
 use crate::web_search::fetch_utils::{
     backoff, decode_utf8_lossy, detect_document_kind, is_cancelled, is_epub_content_type,
     is_low_quality_extracted_text, is_office_content_type, make_error_page, read_body_capped,
@@ -34,11 +37,20 @@ fn validate_cache_dir(cache_dir: &std::path::Path, app: &tauri::AppHandle) -> Re
         .path()
         .app_data_dir()
         .map_err(|e| format!("failed to resolve app data dir: {e}"))?;
+    if cache_dir == app_data.join("web_fetch_cache") {
+        std::fs::create_dir_all(&app_data)
+            .map_err(|e| format!("failed to create app data directory: {e}"))?;
+        match std::fs::create_dir(cache_dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(format!("failed to create web fetch cache: {error}")),
+        }
+    }
     let app_data_canonical = std::fs::canonicalize(&app_data)
         .map_err(|e| format!("failed to canonicalize app data dir: {e}"))?;
     let cache_canonical = std::fs::canonicalize(cache_dir)
         .map_err(|e| format!("cache directory does not exist: {e}"))?;
-    if !cache_canonical.starts_with(&app_data_canonical) {
+    if !cache_canonical.starts_with(&app_data_canonical) || !cache_canonical.is_dir() {
         return Err("cache directory must be inside the app data directory".into());
     }
     Ok(())
@@ -118,6 +130,7 @@ async fn fetch_following_redirects(
             effective,
             client
                 .get(current.clone())
+                .header(reqwest::header::ACCEPT_ENCODING, "identity")
                 .timeout(effective)
                 .send(),
         )
@@ -169,9 +182,6 @@ async fn fetch_following_redirects(
                 ));
             };
             let next = resolve_redirect_target(&current, location)?;
-            if let Err(error) = ssrf_check_with_deadline(&next, deadline).await {
-                return Err(FetchFailure::new(error.status, error.reason, false));
-            }
             current = next;
             continue;
         }
@@ -216,41 +226,28 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
     let qwen_blog_url = crate::web_search::fetch_qwen::is_qwen_ai_blog_url(&parsed);
 
     if let Some(cached) = fetch_cache::read(&url, max_chars, &req.cache_dir) {
-        if cached.status == "ok" {
-            return FetchedPage {
-                url: cached.url,
-                status: cached.status,
-                title: cached.title,
-                content: cached.content,
-                error_reason: None,
-                source_type: None,
-                extraction_method: None,
-            };
+        let requires_bundle = matches!(
+            cached.evidence.source_type.as_deref(),
+            Some("pdf" | "docx" | "xlsx" | "pptx" | "epub" | "youtube")
+        ) || cached.evidence.extraction_method.as_deref() == Some("qwen_api");
+        if cached.status == "ok" && (!requires_bundle || req.advanced_search_bundle_enabled) {
+            return cached.into_page();
         }
-        // Handler-specific errors are not served from cache so upgrades can retry.
-        if !youtube_url && !qwen_blog_url {
-            if let Some(reason) = cached.error_reason.clone() {
-                return FetchedPage {
-                    url: url.clone(),
-                    status: cached.status,
-                    title: None,
-                    content: None,
-                    error_reason: Some(reason),
-                    source_type: None,
-                    extraction_method: None,
-                };
-            }
+        if !youtube_url
+            && !qwen_blog_url
+            && cached
+                .error_reason
+                .as_ref()
+                .is_some_and(|reason| !reason.starts_with("Advanced Search Bundle is disabled"))
+        {
+            return cached.into_page();
         }
     }
 
-    if let Err(error) = ssrf_check_with_deadline(&parsed, deadline).await {
-        return make_error_page(
-            &url,
-            max_chars,
-            error.status,
-            &error.reason,
-            &req.cache_dir,
-        );
+    if youtube_url || (qwen_blog_url && req.advanced_search_bundle_enabled) {
+        if let Err(error) = ssrf_check_with_deadline(&parsed, deadline).await {
+            return make_error_page(&url, max_chars, error.status, &error.reason, &req.cache_dir);
+        }
     }
     if youtube_url {
         if !req.advanced_search_bundle_enabled {
@@ -322,28 +319,19 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         }
     };
 
-    let is_pdf = content_type.contains("application/pdf");
-    if !content_type.is_empty()
-        && !content_type.contains("text/html")
-        && !content_type.contains("text/plain")
-        && !content_type.contains("application/xhtml")
-        && !content_type.contains("text/")
-        && !is_pdf
-    {
-        return make_error_page(
-            &url,
-            max_chars,
-            "unsupported",
-            &format!("Unsupported content-type: {content_type}"),
-            &req.cache_dir,
-        );
-    }
-
-    let is_office = is_office_content_type(&content_type) || is_office_url(&url);
-    let is_epub = is_epub_content_type(&content_type) || is_epub_url(&url);
-    let hint = if is_office {
+    let data_format = DataFormat::detect(&content_type, &final_url);
+    let served_url = final_url.as_str();
+    let html_response =
+        content_type.contains("text/html") || content_type.contains("application/xhtml");
+    let office = is_office_content_type(&content_type)
+        || (!html_response && (is_office_url(served_url) || is_office_url(&url)));
+    let epub = is_epub_content_type(&content_type)
+        || (!html_response && (is_epub_url(served_url) || is_epub_url(&url)));
+    let hint = if content_type.contains("application/pdf") {
+        DocumentKind::Pdf
+    } else if office {
         DocumentKind::Office
-    } else if is_epub {
+    } else if epub {
         DocumentKind::Epub
     } else {
         DocumentKind::Auto
@@ -357,7 +345,24 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
         let url = url.clone();
         let cache_dir = req.cache_dir.clone();
         move || {
-            match detect_document_kind(&body_bytes, hint) {
+            let mut page = if let Some(format) = data_format {
+                match format.preview(&body_bytes, max_chars) {
+                    Ok((content, truncated)) => FetchedPage {
+                        url: url.clone(),
+                        status: "ok".into(),
+                        title: None,
+                        content: Some(content),
+                        error_reason: None,
+                        evidence: PageEvidence {
+                            source_type: Some(format.label().into()),
+                            extraction_method: Some("data_export".into()),
+                            truncated,
+                            ..Default::default()
+                        },
+                    },
+                    Err(reason) => make_error_page(&url, max_chars, "extraction", reason, &cache_dir),
+                }
+            } else { match detect_document_kind(&body_bytes, hint) {
                 DocumentKind::Pdf => {
                     if let Some(page) = bundle_required(
                         "PDF extraction",
@@ -380,7 +385,7 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                     ) {
                         return page;
                     }
-                    fetch_office_document(&url, &body_bytes, max_chars, &cache_dir)
+                    fetch_office_document(&url, final_url.as_str(), &content_type, &body_bytes, max_chars, &cache_dir)
                 }
                 DocumentKind::Epub => {
                     if let Some(page) = bundle_required(
@@ -398,10 +403,15 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                     if is_cancelled(deadline) {
                         return transient_error_page(&url, "timeout", "Fetch time budget exhausted");
                     }
-                    // `from_utf8` reuses the buffer for the common valid case.
+                    if !content_type.is_empty() && !content_type.starts_with("text/") && !html_response {
+                        return make_error_page(
+                            &url, max_chars, "unsupported",
+                            &format!("Unsupported content-type: {content_type}"), &cache_dir,
+                        );
+                    }
                     let body = decode_utf8_lossy(body_bytes);
-                    match extract_text_from_html_body(&body, &final_url, deadline) {
-                        Ok((content, title)) => {
+                    match extract_html_evidence(&body, &final_url, deadline) {
+                        Ok((content, title, data_links)) => {
                             if is_cancelled(deadline) {
                                 return transient_error_page(
                                     &url,
@@ -420,30 +430,20 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                                 );
                             }
                             let content = truncate_at_sentence_boundary(content_trimmed, max_chars);
-                            let title = title.unwrap_or_else(|| url.clone());
-
-                            let entry = fetch_cache::CachedEntry {
-                                url: url.clone(),
-                                fetched_at_unix: fetch_cache::now_unix(),
-                                ttl_secs: 24 * 60 * 60,
-                                status: "ok".into(),
-                                title: Some(title.clone()),
-                                content: Some(content.clone()),
-                                error_reason: None,
-                                max_chars,
-                            };
-                            if let Err(e) = fetch_cache::write(&url, max_chars, &entry, &cache_dir) {
-                                eprintln!("[web_fetch] cache write failed: {e}");
-                            }
-
+                            let truncated = content.len() < content_trimmed.len();
                             FetchedPage {
-                                url,
+                                url: url.clone(),
                                 status: "ok".into(),
-                                title: Some(title),
+                                title,
                                 content: Some(content),
                                 error_reason: None,
-                                source_type: Some("webpage".into()),
-                                extraction_method: Some("readability".into()),
+                                evidence: PageEvidence {
+                                    source_type: Some("webpage".into()),
+                                    extraction_method: Some("readability".into()),
+                                    data_links,
+                                    truncated,
+                                    ..Default::default()
+                                },
                             }
                         }
                         Err("cancelled") => {
@@ -455,7 +455,14 @@ async fn fetch_one(req: FetchRequest) -> FetchedPage {
                     }
                 }
                 DocumentKind::Auto => unreachable!("detect_document_kind resolves Auto"),
+            }};
+            if final_url.as_str() != url {
+                page.evidence.final_url = Some(final_url.into());
             }
+            if page.status == "ok" {
+                fetch_cache::store_success(&page, max_chars, 24 * 60 * 60, &cache_dir);
+            }
+            page
         }
     })
     .await
@@ -502,8 +509,13 @@ pub async fn fetch_and_extract_pages(
     // whole batch: retries and redirect hops share it.
     let batch_budget = Duration::from_secs(timeout + grace_secs);
     let deadline = Instant::now()
-        + batch_budget_ms.map_or(batch_budget, |ms| batch_budget.min(Duration::from_millis(ms)));
-    let evidence_terms = evidence_query.as_deref().map(search_terms).unwrap_or_default();
+        + batch_budget_ms.map_or(batch_budget, |ms| {
+            batch_budget.min(Duration::from_millis(ms))
+        });
+    let evidence_terms = evidence_query
+        .as_deref()
+        .map(search_terms)
+        .unwrap_or_default();
 
     let mut tasks = tokio::task::JoinSet::new();
     let mut pending = std::collections::HashMap::with_capacity(urls.len());
@@ -555,8 +567,14 @@ pub async fn fetch_and_extract_pages(
         pending.insert(handle.id(), (index, url_for_error));
     }
     collect_fetched_pages(
-        tasks, pending, first_readable_page.unwrap_or(false), &evidence_terms, max_chars, &cache_dir,
-    ).await
+        tasks,
+        pending,
+        first_readable_page.unwrap_or(false),
+        &evidence_terms,
+        max_chars,
+        &cache_dir,
+    )
+    .await
 }
 
 fn search_terms(query: &str) -> Vec<String> {
@@ -564,9 +582,30 @@ fn search_terms(query: &str) -> Vec<String> {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|term| term.chars().count() >= 2)
         .map(str::to_lowercase)
-        .filter(|term| !matches!(term.as_str(),
-            "what" | "who" | "where" | "how" | "is" | "are" | "the" | "a" | "an" |
-            "to" | "for" | "of" | "in" | "on" | "with" | "do" | "does" | "can" | "i"))
+        .filter(|term| {
+            !matches!(
+                term.as_str(),
+                "what"
+                    | "who"
+                    | "where"
+                    | "how"
+                    | "is"
+                    | "are"
+                    | "the"
+                    | "a"
+                    | "an"
+                    | "to"
+                    | "for"
+                    | "of"
+                    | "in"
+                    | "on"
+                    | "with"
+                    | "do"
+                    | "does"
+                    | "can"
+                    | "i"
+            )
+        })
         .take(16)
         .collect();
     terms.sort_unstable();
@@ -576,16 +615,16 @@ fn search_terms(query: &str) -> Vec<String> {
 
 fn has_matching_passage(content: &str, terms: &[String]) -> bool {
     // A short query or matches scattered over a whole page provide weak evidence.
-    terms.len() >= 2 && content.split("\n\n").any(|passage| {
-        if !(60..=1_500).contains(&passage.len()) {
-            return false;
-        }
-        let lower = passage.to_lowercase();
-        let words: std::collections::HashSet<_> = lower
-            .split(|c: char| !c.is_alphanumeric())
-            .collect();
-        terms.iter().all(|term| words.contains(term.as_str()))
-    })
+    terms.len() >= 2
+        && content.split("\n\n").any(|passage| {
+            if !(60..=1_500).contains(&passage.len()) {
+                return false;
+            }
+            let lower = passage.to_lowercase();
+            let words: std::collections::HashSet<_> =
+                lower.split(|c: char| !c.is_alphanumeric()).collect();
+            terms.iter().all(|term| words.contains(term.as_str()))
+        })
 }
 
 async fn collect_fetched_pages(
@@ -618,13 +657,16 @@ async fn collect_fetched_pages(
             Err(e) if e.is_panic() => {
                 let (index, url) = pending.remove(&e.id()).expect("fetch task was registered");
                 eprintln!("[web_fetch] fetch panicked for {url}: {e}");
-                results.push((index, make_error_page(
-                    &url,
-                    max_chars,
-                    "extraction",
-                    "Page extraction failed unexpectedly",
-                    cache_dir,
-                )));
+                results.push((
+                    index,
+                    make_error_page(
+                        &url,
+                        max_chars,
+                        "extraction",
+                        "Page extraction failed unexpectedly",
+                        cache_dir,
+                    ),
+                ));
             }
             Err(e) => {
                 return Err(format!("Fetch task failed: {e}"));
@@ -655,6 +697,28 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[ignore = "uses the live World Bank Indicators API"]
+    async fn reads_live_publisher_data_export() {
+        let url = "https://api.worldbank.org/v2/country/usa/indicator/SP.URB.TOTL?format=json&date=2019:2024";
+        let page = fetch_one(FetchRequest {
+            url: url.into(),
+            timeout_secs: 8,
+            max_chars: 12_000,
+            cache_dir: PathBuf::new(),
+            advanced_search_bundle_enabled: false,
+            deadline: Some(Instant::now() + Duration::from_secs(8)),
+            max_attempts: 2,
+        })
+        .await;
+        assert_eq!(page.status, "ok", "{:?}", page.error_reason);
+        assert_eq!(page.evidence.source_type.as_deref(), Some("json"));
+        assert!(!page.evidence.truncated);
+        let content = page.content.unwrap();
+        assert!(content.contains("Urban population"));
+        assert!(content.contains("\"date\":\"2024\""));
+    }
+
+    #[tokio::test]
     async fn first_readable_page_releases_a_slower_higher_ranked_fetch() {
         let slow = "https://example.com/slow";
         let fast = "https://example.com/fast";
@@ -667,18 +731,22 @@ mod tests {
                 title: None,
                 content: Some("Readable evidence".to_string()),
                 error_reason: None,
-                source_type: None,
-                extraction_method: None,
+                evidence: Default::default(),
             })
         });
         let pending = [
             (slow_task.id(), (0, slow.to_string())),
             (fast_task.id(), (1, fast.to_string())),
-        ].into_iter().collect();
+        ]
+        .into_iter()
+        .collect();
         let pages = tokio::time::timeout(
             Duration::from_secs(1),
             collect_fetched_pages(tasks, pending, true, &[], 1_000, Path::new("")),
-        ).await.expect("the first page should release the batch").unwrap();
+        )
+        .await
+        .expect("the first page should release the batch")
+        .unwrap();
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].url, fast);
     }
@@ -725,8 +793,7 @@ mod tests {
                     title: None,
                     content: Some(content.to_string()),
                     error_reason: None,
-                    source_type: None,
-                    extraction_method: None,
+                    evidence: Default::default(),
                 })
             });
             pending.insert(task.id(), (index, url.to_string()));
@@ -735,9 +802,16 @@ mod tests {
         let pages = tokio::time::timeout(
             Duration::from_secs(1),
             collect_fetched_pages(tasks, pending, false, &terms, 1_000, Path::new("")),
-        ).await.expect("matching evidence should release the batch").unwrap();
-        assert!(pages.iter().any(|page| page.url == "https://example.com/unrelated"));
-        assert!(pages.iter().any(|page| page.url == "https://example.com/matching"));
+        )
+        .await
+        .expect("matching evidence should release the batch")
+        .unwrap();
+        assert!(pages
+            .iter()
+            .any(|page| page.url == "https://example.com/unrelated"));
+        assert!(pages
+            .iter()
+            .any(|page| page.url == "https://example.com/matching"));
     }
 
     #[test]

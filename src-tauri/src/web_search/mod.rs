@@ -2,6 +2,7 @@ pub mod commands;
 pub mod engine;
 pub mod fetch_cache;
 pub mod fetch_commands;
+mod fetch_data;
 pub mod fetch_documents;
 pub mod fetch_html;
 pub mod fetch_qwen;

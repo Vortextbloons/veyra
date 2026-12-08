@@ -48,6 +48,15 @@ Compare an unmodified upstream executable with the patched executable:
 node scripts/search-engine/benchmark.mjs <baseline-executable> <patched-executable> <results.json>
 ```
 
-This runs four public queries twice with fresh caches and reverses A/B order in
-the second round. It records latency, complete ranked results, weak-result flags
-and backend diagnostics. It excludes LLM generation and Veyra's page downloads.
+This runs public general, documentation, news, and dataset queries twice with
+fresh caches and reverses A/B order in the second round. It uses Veyra's
+9-second engine deadline and records failures, complete ranked results,
+expected publisher rank, weak-result flags, and backend diagnostics. Evaluate
+publisher rank alongside topical relevance and export coverage. The benchmark
+covers the sidecar alone. Veyra's result ranking and source reading are covered
+by the web-search regression tests.
+
+Veyra ranks sidecar results by query coverage, publisher scope, and relevant
+export formats. The data search intent can discover publisher downloads in
+fetched pages. The `web_open` tool reads exact URLs with page reading enabled
+and identifies previews, source format, and redirects in its evidence.

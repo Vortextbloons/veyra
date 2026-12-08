@@ -142,6 +142,13 @@ impl VaultManager {
         Arc::clone(&self.unlock_gate)
     }
 
+    pub async fn exclusive_vault_work(&self) -> Result<tokio::sync::OwnedSemaphorePermit, String> {
+        self.unlock_gate()
+            .acquire_many_owned(MAX_CONCURRENT_UNLOCKS as u32)
+            .await
+            .map_err(|_| "Vault work is unavailable.".to_string())
+    }
+
     pub fn phase(&self, project_id: &str) -> LockPhase {
         let inner = self.inner.lock();
         if inner.vaults.contains_key(project_id) {

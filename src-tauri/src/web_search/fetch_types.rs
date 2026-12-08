@@ -10,10 +10,28 @@ pub struct FetchedPage {
     pub title: Option<String>,
     pub content: Option<String>,
     pub error_reason: Option<String>,
+    #[serde(flatten)]
+    pub evidence: PageEvidence,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+pub struct PageEvidence {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extraction_method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_links: Vec<DataLink>,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct DataLink {
+    pub url: String,
+    pub label: String,
 }
 
 pub const USER_AGENT: &str =

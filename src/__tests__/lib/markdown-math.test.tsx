@@ -16,13 +16,58 @@ it("keeps math inside code literal and tolerates incomplete streaming formulas",
   expect(() => renderToStaticMarkup(<MarkdownRenderer isStreaming>{"$\\frac{"}</MarkdownRenderer>)).not.toThrow();
 });
 
-it("renders short streaming replies as text and formats the completed reply", () => {
-  const content = "**Hello**\n\n<script>unsafe</script>";
+it("renders backslash-delimited inline and multiline display LaTeX during streaming", () => {
+  const content = String.raw`The value is \(x_{ij} = \frac{1}{2}\).
+
+\[
+\begin{aligned}
+y &= x + 1 \\
+z &= y + 1
+\end{aligned}
+\]`;
+  const html = renderToStaticMarkup(<MarkdownRenderer isStreaming>{content}</MarkdownRenderer>);
+  expect(html.match(/class="katex"/g)).toHaveLength(2);
+  expect(html.match(/class="katex-display"/g)).toHaveLength(1);
+  expect(html).toContain(String.raw`x_{ij} = \frac{1}{2}`);
+  expect(html).toContain(String.raw`\begin{aligned}`);
+});
+
+it("keeps backslash delimiters inside code and escaped openers literal", () => {
+  const content = [
+    "`\\(x\\)`",
+    "```tex\n\\[x\\]\n```",
+    String.raw`\\(x\)`,
+  ].join("\n\n");
+  const html = renderToStaticMarkup(<MarkdownRenderer>{content}</MarkdownRenderer>);
+  expect(html).not.toContain('class="katex"');
+  expect(html).toContain(String.raw`\(x\)`);
+  expect(html).toContain(String.raw`\[x\]`);
+  expect(html).toContain(String.raw`\(x)</p>`);
+});
+
+it("waits for a closing delimiter and still renders the next complete formula", () => {
+  const partial = renderToStaticMarkup(
+    <MarkdownRenderer isStreaming>{String.raw`\(\frac{`}</MarkdownRenderer>,
+  );
+  expect(partial).not.toContain('class="katex"');
+  expect(partial).toContain(String.raw`\frac{`);
+
+  const next = renderToStaticMarkup(
+    <MarkdownRenderer isStreaming>{String.raw`\(unfinished \(x^2\)`}</MarkdownRenderer>,
+  );
+  expect(next).toContain("unfinished");
+  expect(next).toContain('class="katex"');
+});
+
+it("formats streaming replies with the same Markdown and HTML handling as completed replies", () => {
+  const content = "## Heading\n\n**Hello** and $x^2$\n\n<script>unsafe</script>";
   const live = renderToStaticMarkup(<MarkdownRenderer isStreaming>{content}</MarkdownRenderer>);
-  expect(live).toContain("**Hello**");
+  expect(live).toContain(">Heading</h2>");
+  expect(live).toContain(">Hello</strong>");
+  expect(live).toContain('class="katex"');
   expect(live).toContain("&lt;script&gt;");
-  expect(live).not.toContain("<strong");
+  expect(live).not.toContain("<script>");
+
   const complete = renderToStaticMarkup(<MarkdownRenderer>{content}</MarkdownRenderer>);
-  expect(complete).toContain(">Hello</strong>");
-  expect(complete).not.toContain("<script>");
+  expect(live).toBe(complete);
 });

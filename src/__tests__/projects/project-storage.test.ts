@@ -16,6 +16,7 @@ vi.mock("@/lib/id", () => ({
 }));
 
 import { createProject, deleteProject, listProjects, updateProject } from "../../modules/projects/project-storage";
+import { deleteLockedProject } from "@/lib/project-vault";
 
 describe("project-storage", () => {
   beforeEach(() => {
@@ -82,6 +83,14 @@ describe("project-storage", () => {
     await deleteProject("proj-123");
 
     expect(mocks.invoke).toHaveBeenCalledWith("delete_project", { id: "proj-123" });
+  });
+
+  it("deletes a locked project using only its ID and without invoking unlock", async () => {
+    await deleteLockedProject("proj-123");
+
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["delete_locked_project", { projectId: "proj-123" }],
+    ]);
   });
 
   it("decodes stored project settings and linked resources", async () => {

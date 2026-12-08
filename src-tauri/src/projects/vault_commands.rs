@@ -593,46 +593,49 @@ pub async fn change_project_password(
 
 // ── Deletion ─────────────────────────────────────────────────────────────────
 
-/// Deletes a locked project's vault and its database row. Protected content is
-/// destroyed rather than being demoted to ordinary chats.
+/// Deletes a closed vault and its opaque project row without opening the vault.
 #[tauri::command]
 pub async fn delete_locked_project(
     project_id: String,
-    password: String,
     manager: State<'_, VaultManager>,
     db_state: State<'_, ProjectDbState>,
 ) -> Result<(), String> {
     state::validate_project_id(&project_id)?;
     let manager = manager.inner().clone();
     let db_state = db_state.inner().clone();
-    let gate = manager.unlock_gate();
-    let _permit = gate
-        .acquire_owned()
-        .await
-        .map_err(|_| "Vault work is unavailable.".to_string())?;
+    let permit = manager.exclusive_vault_work().await?;
     tauri::async_runtime::spawn_blocking(move || {
-        let paths = manager.vault_paths(&project_id)?;
-        let (header, _) = storage::read_header_with_recovery(&paths)?;
-        header.validate(&project_id)?;
-        // Require the password: deleting without it would let anyone holding an
-        // unlocked app session destroy the vault.
-        crypto::unwrap_data_key(&project_id, &password, &header.kdf, &header.key_wrap)?;
-        manager.take(&project_id);
-        storage::remove_vault_tree(&paths.root)?;
-        db_state.with_connection(|conn| {
-            let tx = conn
-                .unchecked_transaction()
-                .map_err(|e| format!("begin delete transaction failed: {e}"))?;
-            project_db::delete_project(&tx, project_id.clone())?;
-            let _ = project_db::clear_migration_state(&tx, &project_id);
-            tx.commit()
-                .map_err(|e| format!("commit delete transaction failed: {e}"))?;
-            Ok(())
-        })?;
-        Ok(())
+        // Keep unlock and lock migration out until both the files and the row are gone.
+        let _permit = permit;
+        db_state.with_connection(|conn| delete_locked_project_inner(&manager, conn, &project_id))
     })
     .await
     .map_err(|error| format!("project delete task failed: {error}"))?
+}
+
+pub(super) fn delete_locked_project_inner(
+    manager: &VaultManager,
+    conn: &rusqlite::Connection,
+    project_id: &str,
+) -> Result<(), String> {
+    let paths = manager.vault_paths(project_id)?;
+    if manager.phase(project_id) != LockPhase::Locked {
+        return Err("Close the project before deleting its vault.".into());
+    }
+
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("begin delete transaction failed: {e}"))?;
+    match project_db::try_get_project(&tx, project_id)? {
+        Some(row) if row.is_lock_enabled() => {}
+        Some(_) => return Err("Use ordinary project deletion for this project.".into()),
+        None => return Ok(()),
+    }
+    project_db::delete_project(&tx, project_id.to_string())?;
+    project_db::clear_migration_state(&tx, project_id)?;
+    storage::remove_vault_tree(&paths.root)?;
+    tx.commit()
+        .map_err(|e| format!("commit delete transaction failed: {e}"))
 }
 
 // ── Export ───────────────────────────────────────────────────────────────────

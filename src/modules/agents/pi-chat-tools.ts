@@ -1,7 +1,7 @@
 import { runJavaScript } from "@/lib/code-execution/runner";
 import type { ProviderToolCall } from "@/lib/providers/types";
-import { buildProviderTools, buildUseSkillTool, USE_SKILL_TOOL_NAME } from "@/lib/tool-registry";
-import { runSearch, buildSearchContextBlock, resolveSearchContextTokenLimit } from "@/modules/web-search/orchestrator/SearchOrchestrator";
+import { buildProviderTools, buildUseSkillTool, USE_SKILL_TOOL_NAME, WEB_OPEN_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from "@/lib/tool-registry";
+import { runSearch, openSearchSource, canOpenSearchSource, buildSearchContextBlock, resolveSearchContextTokenLimit } from "@/modules/web-search/orchestrator/SearchOrchestrator";
 import { useConnectivityStore } from "@/stores/connectivity-store";
 import { useExtensionsStore, findCapabilityGrant } from "@/modules/extensions/extensions-store";
 import { buildMcpProviderTools, invokeMcpTool, mcpCapabilityId, resolveMcpTool } from "@/modules/extensions/mcp-tool-adapter";
@@ -128,20 +128,22 @@ export function createPiChatTools(options: {
     extensions: ReturnType<typeof useExtensionsStore.getState>;
     settings: ReturnType<typeof useSettingsStore.getState>;
     webSearchEnabled: boolean;
+    webOpenEnabled: boolean;
     tools: ReturnType<typeof buildProviderTools>;
   } | undefined;
   const toolsNow = () => {
     const extensions = useExtensionsStore.getState();
     const settings = useSettingsStore.getState();
     const webSearchEnabled = options.webSearchEnabled && useConnectivityStore.getState().effectiveConnectivity === "online";
-    if (snapshot?.extensions === extensions && snapshot.settings === settings && snapshot.webSearchEnabled === webSearchEnabled) {
+    const webOpenEnabled = webSearchEnabled && canOpenSearchSource(projectId);
+    if (snapshot?.extensions === extensions && snapshot.settings === settings && snapshot.webSearchEnabled === webSearchEnabled && snapshot.webOpenEnabled === webOpenEnabled) {
       return snapshot.tools;
     }
     const servers = extensions.mcpServers.filter((server) => !server.projectIds.length || Boolean(projectId && server.projectIds.includes(projectId)));
-    const tools = [...buildProviderTools({ webSearchEnabled, codeExecutionEnabled: settings.codeExecutionEnabled, enhancedMode: true, interactiveAnswersEnabled: settings.interactiveAnswersEnabled, artifactsEnabled: settings.artifactsEnabled }).filter((tool) => tool.function.name !== "scratchpad_write"),
+    const tools = [...buildProviderTools({ webSearchEnabled, webOpenEnabled, codeExecutionEnabled: settings.codeExecutionEnabled, enhancedMode: true, interactiveAnswersEnabled: settings.interactiveAnswersEnabled, artifactsEnabled: settings.artifactsEnabled }).filter((tool) => tool.function.name !== "scratchpad_write"),
       ...(useSkillTool ? [useSkillTool] : []),
       ...buildMcpProviderTools(servers, projectId, extensions.featureFlags, extensions.chatDisabledMcpServerIds[scopeId], extensions.chatEnabledMcpServerIds[scopeId])];
-    snapshot = { extensions, settings, webSearchEnabled, tools };
+    snapshot = { extensions, settings, webSearchEnabled, webOpenEnabled, tools };
     return tools;
   };
   // The catalogue advertised to the model is fixed for this request, but
@@ -215,7 +217,7 @@ export function createPiChatTools(options: {
         // a loaded Skill cannot gain authority it would not otherwise have.
         return buildSkillPromptBlock([invocation]);
       }
-      if (call.name === "web_search") {
+      if (call.name === WEB_SEARCH_TOOL_NAME) {
         const query = String(call.arguments.query ?? "").trim();
         if (!query) throw new Error("A search query is required");
         const rawIntent = call.arguments.intent;
@@ -229,6 +231,11 @@ export function createPiChatTools(options: {
           request: { query, ...(intent ? { intent } : {}) },
         });
         return buildSearchContextBlock(bundle, { tokenLimit: resolveSearchContextTokenLimit({ projectId }) });
+      }
+      if (call.name === WEB_OPEN_TOOL_NAME) {
+        const { url, query } = call.arguments;
+        if (typeof url !== "string") throw new Error("A source URL is required");
+        return await openSearchSource(url, { projectId, signal, query: typeof query === "string" ? query : undefined });
       }
       if (call.name === "ask_question") {
         const questions = Array.isArray(call.arguments.questions) ? call.arguments.questions.slice(0, 5) : [];

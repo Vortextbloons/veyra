@@ -39,9 +39,9 @@ import { runSearch } from "@/modules/web-search/orchestrator/SearchOrchestrator"
 describe("chat search reading budget", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.engine.mockResolvedValue(Array.from({ length: 8 }, (_, index) => ({
+    mocks.engine.mockImplementation(async ({ query }: { query: string }) => Array.from({ length: 8 }, (_, index) => ({
       id: String(index), title: `Source ${index}`, url: `https://example.com/${index}`,
-      snippet: "Useful evidence", providerId: "donsetch",
+      snippet: `Useful evidence for ${query}`, providerId: "donsetch",
     })));
     mocks.arxiv.mockResolvedValue([]);
     mocks.wikipedia.mockResolvedValue([]);

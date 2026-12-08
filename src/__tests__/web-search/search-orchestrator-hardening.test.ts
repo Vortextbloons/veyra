@@ -53,7 +53,7 @@ vi.mock("@/modules/web-search/providers/WikipediaProvider", () => ({
 }));
 vi.mock("@/modules/web-search/tauri-commands", () => ({ invokeFetchAndExtractPages: mocks.fetch }));
 
-import { runSearch } from "@/modules/web-search/orchestrator/SearchOrchestrator";
+import { openSearchSource, runSearch } from "@/modules/web-search/orchestrator/SearchOrchestrator";
 import { DirectSourceProvider } from "@/modules/web-search/providers/DirectSourceProvider";
 import type { SearchResult } from "@/modules/web-search/types";
 
@@ -85,16 +85,103 @@ const paper = (): SearchResult => ({
 });
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   Object.assign(mocks.settings, settingsDefaults);
   mocks.arxivInstances.length = 0;
-  mocks.engine.mockResolvedValue(Array.from({ length: 8 }, (_, index) => result(String(index), index)));
+  mocks.engine.mockImplementation(async ({ query }: { query: string }) => Array.from(
+    { length: 8 }, (_, index) => result(String(index), index, { snippet: `Useful evidence for ${query}` }),
+  ));
   mocks.arxiv.mockResolvedValue([]);
   mocks.wikipedia.mockResolvedValue([]);
   mocks.fetch.mockResolvedValue([]);
 });
 
 describe("search orchestration hardening", () => {
+  it("recovers from a populated but irrelevant SERP and opens the matching source", async () => {
+    const url = "https://transport.example.gov/statistics/rail-ridership";
+    mocks.engine.mockResolvedValueOnce([
+      result("social", 0, { title: "Instagram", score: 900 }),
+      result("sports", 1, { title: "Ranking Average Points", score: 800 }),
+    ]).mockResolvedValueOnce([
+      result("report", 0, { title: "National rail ridership by year", url }),
+    ]);
+    const bundle = await runSearch('"In 2024, the average" national rail ridership by year');
+    expect(mocks.engine).toHaveBeenCalledTimes(2);
+    expect(bundle.sources.map(({ id }) => id)).toEqual(["report"]);
+    expect(mocks.fetch.mock.calls[0]?.[0]).toEqual([url]);
+    expect(bundle.diagnostics?.fallbackUsed).toBe(true);
+  });
+
+  it("enforces publisher scope and prioritizes a data export for research", async () => {
+    const csv = "https://data.example.gov/exports/employment.csv";
+    const landing = "https://data.example.gov/employment";
+    mocks.engine.mockResolvedValue([
+      result("impostor", 0, { title: "National employment statistics CSV", url: "https://data.example.gov.example.com/employment.csv" }),
+      result("landing", 1, { title: "National employment statistics", url: landing }),
+      result("export", 2, { title: "National employment statistics CSV", url: csv }),
+    ]);
+    const bundle = await runSearch("national employment statistics site:data.example.gov");
+    expect(bundle.sources.map(({ id }) => id)).toEqual(["export", "landing"]);
+    expect(mocks.fetch.mock.calls[0]?.[0]?.[0]).toBe(csv);
+  });
+
+  it("ranks the named documentation publisher ahead of a high-scoring matching tutorial", async () => {
+    mocks.engine.mockResolvedValue([
+      result("blog", 0, {
+        title: "Toolpad token rotation tutorial",
+        url: "https://developer-blog.example/docs/toolpad-token-rotation",
+        score: 100,
+      }),
+      result("publisher", 1, {
+        title: "Toolpad documentation",
+        url: "https://toolpad.dev/docs/security",
+        snippet: "Configure token rotation and credential expiration.",
+        score: 0.1,
+      }),
+    ]);
+    const query = "Toolpad token rotation official docs";
+    const bundle = await runSearch(query, { request: { query, intent: "documentation" } });
+    expect(bundle.sources[0]?.id).toBe("publisher");
+  });
+
+  it("labels publisher exports and prevents an off-scope redirect from becoming evidence", async () => {
+    const csv = "https://data.example.gov/exports/rail.csv";
+    const landing = "https://data.example.gov/rail";
+    const exportBody = "year,ridership\n2019,23\n2024,29";
+    mocks.engine.mockResolvedValue([
+      result("landing", 0, { title: "Rail ridership download", url: landing }),
+      result("export", 1, { title: "Rail ridership CSV", url: csv }),
+    ]);
+    mocks.fetch.mockResolvedValue([
+      { url: landing, final_url: "https://elsewhere.example/news", status: "ok", content: "Misleading values" },
+      { url: csv, status: "ok", content: exportBody, source_type: "csv", extraction_method: "data_export" },
+    ]);
+    const query = "rail ridership site:data.example.gov";
+    const bundle = await runSearch(query, { request: { query, intent: "data" } });
+    expect(bundle.contextBlock).toContain("data export preview (csv)");
+    expect(bundle.contextBlock).toContain(exportBody);
+    expect(bundle.contextBlock).toContain("outside the requested source scope");
+    expect(bundle.contextBlock).not.toContain("Misleading values");
+    expect(bundle.diagnostics?.degraded).toBe(true);
+  });
+
+  it("opens a source directly and exposes publisher download links and the final URL", async () => {
+    const url = "https://census.example/series";
+    const download = "https://census.example/exports/series.xlsx";
+    mocks.fetch.mockResolvedValue([{
+      url, final_url: "https://census.example/reports/series", status: "ok", content: "National time series.",
+      data_links: [{ label: "Download data", url: download }],
+    }]);
+    const context = await openSearchSource(url);
+    expect(mocks.engine).not.toHaveBeenCalled();
+    expect(context).toContain(download);
+    expect(context).toContain("Served from: https://census.example/reports/series");
+    expect(context).toContain("Evidence: extracted page excerpt");
+    mocks.settings.webSearchSpeedPreset = "fast";
+    await expect(openSearchSource(url)).rejects.toThrow("reading is disabled");
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["reset AtlasDB password", true],
     ["AtlasDB versus DeltaDB replication", false],
@@ -110,7 +197,7 @@ describe("search orchestration hardening", () => {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
     try {
       mocks.engine.mockImplementation(() => new Promise((resolve) => {
-        setTimeout(() => resolve([result("slow", 0)]), 11_000);
+        setTimeout(() => resolve([result("slow", 0, { title: "AtlasDB password reset" })]), 11_000);
       }));
       mocks.fetch.mockImplementation(() => new Promise(() => {}));
       const pending = runSearch("AtlasDB password reset");
@@ -159,7 +246,7 @@ describe("search orchestration hardening", () => {
     mocks.settings.webSearchContextTokenLimit = 500;
     mocks.engine.mockResolvedValue([
       result("stale", 0, { snippet: `${stale} `.repeat(80) }),
-      result("primary", 1, { url: sourceUrl, title: "Primary documentation" }),
+      result("primary", 1, { url: sourceUrl, title: query }),
     ]);
     mocks.fetch.mockResolvedValue([{ url: sourceUrl, status: "ok", content: evidence }]);
     const bundle = await runSearch(query);
@@ -269,7 +356,7 @@ describe("search orchestration hardening", () => {
       mocks.fetch.mockImplementation(() => new Promise(() => {}));
       const pending = runSearch("browser releases");
       const check = expect(pending).resolves.toMatchObject({
-        sources: expect.arrayContaining([expect.objectContaining({ snippet: "Useful evidence" })]),
+        sources: expect.arrayContaining([expect.objectContaining({ snippet: "Useful evidence for browser releases" })]),
         fetchedPages: [],
         diagnostics: { degraded: true },
       });
@@ -320,7 +407,7 @@ describe("search orchestration hardening", () => {
     const first = runSearch("same query");
     const second = runSearch("SAME QUERY");
     expect(mocks.engine).toHaveBeenCalledTimes(1);
-    resolveEngine([result("0", 0)]);
+    resolveEngine([result("0", 0, { title: "Same query" })]);
     const [firstBundle, secondBundle] = await Promise.all([first, second]);
     expect(firstBundle).toBe(secondBundle);
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
@@ -337,11 +424,11 @@ describe("search orchestration hardening", () => {
         url: "https://m.example.com/blog/post?a=1&b=2&fbclid=abc",
       }),
       result("3", 2, {
-        title: "A Completely Different Subject",
+        title: "A Different Guide to Search Systems",
         url: "https://example.com/other?id=7&gclid=xyz",
       }),
       result("4", 3, {
-        title: "A Completely Different Subject",
+        title: "A Different Guide to Search Systems",
         url: "https://example.com/other?id=7",
       }),
     ]);
@@ -409,13 +496,16 @@ describe("search orchestration hardening", () => {
     });
 
     mocks.engine.mockResolvedValue([
-      result("old", 0, { url: "https://a.com/old", publishedAt: "2020-01-01", title: "Older article" }),
-      result("new", 1, { url: "https://b.com/new", publishedAt: "2026-12-01", title: "Newer article" }),
+      result("old", 0, { url: "https://a.com/old", publishedAt: "2020-01-01", title: "Browser release article" }),
+      result("future", 1, { url: "https://c.com/future", publishedAt: "2099-01-01", title: "Future browser release article" }),
+      result("new", 2, { url: "https://b.com/new", publishedAt: new Date(Date.now() - 86_400_000).toISOString(), title: "New browser release article" }),
     ]);
     mocks.fetch.mockResolvedValue([]);
-    const ranked = await runSearch("q");
+    const ranked = await runSearch("latest browser release");
     expect(ranked.sources[0]?.id).toBe("new");
     expect(ranked.sources[0]?.rankReason).toBe("recency");
+    expect(ranked.contextBlock).not.toContain("2099-01-01");
+    expect(ranked.contextBlock).toContain("Search index date (unverified)");
   });
 
   it("stops launching providers and fetches after abort", async () => {

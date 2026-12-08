@@ -3,10 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
   const values = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) } });
-  return { search: vi.fn(), execute: vi.fn() };
+  return { search: vi.fn(), open: vi.fn(), execute: vi.fn() };
 });
 vi.mock("@/lib/code-execution/runner", () => ({ runJavaScript: mocks.execute }));
-vi.mock("@/modules/web-search/orchestrator/SearchOrchestrator", () => ({ runSearch: mocks.search, buildSearchContextBlock: () => "Evidence with source links", resolveSearchContextTokenLimit: () => 1000 }));
+vi.mock("@/modules/web-search/orchestrator/SearchOrchestrator", () => ({ runSearch: mocks.search, openSearchSource: mocks.open, canOpenSearchSource: () => true, buildSearchContextBlock: () => "Evidence with source links", resolveSearchContextTokenLimit: () => 1000 }));
 import { createPiChatTools } from "@/modules/agents/pi-chat-tools";
 import { useConnectivityStore } from "@/stores/connectivity-store";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -33,6 +33,7 @@ describe("Pi host tool routing", () => {
 
   beforeEach(() => {
     mocks.search.mockReset().mockResolvedValue({});
+    mocks.open.mockReset().mockResolvedValue("Opened report");
     mocks.execute.mockReset().mockResolvedValue({ logs: [], result: 42 });
     useConnectivityStore.setState({ effectiveConnectivity: "online" });
     useSettingsStore.setState({ artifactsEnabled: true, interactiveAnswersEnabled: true, codeExecutionEnabled: true });
@@ -70,6 +71,18 @@ describe("Pi host tool routing", () => {
 
     await tools.handle(request("web_search", { query: "news", intent: "not-an-intent" }));
     expect(mocks.search).toHaveBeenLastCalledWith("news", expect.objectContaining({ request: { query: "news" } }));
+
+    await tools.handle(request("web_search", { query: "rail ridership", intent: "data" }));
+    expect(mocks.search).toHaveBeenLastCalledWith("rail ridership", expect.objectContaining({ request: { query: "rail ridership", intent: "data" } }));
+  });
+  it("routes exact public source reads through the web tool", async () => {
+    const tools = bridge();
+    const url = "https://publisher.example/export.csv";
+    expect(await tools.handle(request("web_open", { url, query: "national series" }))).toBe("Opened report");
+    expect(mocks.open).toHaveBeenCalledWith(url, expect.objectContaining({ query: "national series" }));
+    useConnectivityStore.setState({ effectiveConnectivity: "offline" });
+    expect(await tools.handle(request("web_open", { url }))).toContain("no longer enabled");
+    expect(mocks.open).toHaveBeenCalledTimes(1);
   });
   it("rejects unadvertised tools and skips aborted requests", async () => {
     expect(await bridge().handle(request("bash", { command: "echo test" }))).toContain("no longer enabled");

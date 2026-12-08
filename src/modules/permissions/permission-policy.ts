@@ -64,6 +64,7 @@ function isMcpToolName(toolName: string): boolean {
 export function isToolProtected(toolName: string, protectedToolIds: readonly string[]): boolean {
   if (!toolName) return false;
   if (protectedToolIds.includes(toolName)) return true;
+  if (toolName === "web_open" && protectedToolIds.includes("web_search")) return true;
   return isMcpToolName(toolName) && protectedToolIds.includes(MCP_PROTECTED_CAPABILITY_ID);
 }
 

@@ -15,7 +15,7 @@ function terms(text: string): Set<string> {
 }
 
 function queryKeyTerms(query: string): Set<string> {
-  const all = terms(query);
+  const all = terms(query.replace(/(^|\s)-?[a-z]+:(?:"[^"]+"|[^\s]+)/gi, "$1"));
   const filtered = new Set([...all].filter((term) => !STOPWORDS.has(term)));
   return filtered.size > 0 ? filtered : all;
 }
@@ -53,6 +53,7 @@ export function rankSearchPassages(
       const text = block.slice(offset, offset + MAX_PASSAGE_CHARS).trim();
       if (text.length < MIN_PASSAGE_CHARS) continue;
       const score = lexicalScore(queryTerms, normalizedPhrase, `${heading ?? ""} ${text}`);
+      const contentsListing = /^(?:table of contents|contents)\s*(?:$|\n|:)/i.test(heading ?? text);
       if (text.length < 80 && score === 0) continue;
       passages.push({
         sourceId,
@@ -63,7 +64,7 @@ export function rankSearchPassages(
           endOffset: blockStart + offset + text.length,
         } : {}),
         lexicalScore: score,
-        finalScore: score,
+        finalScore: contentsListing ? score * 0.25 : score,
       });
     }
   };

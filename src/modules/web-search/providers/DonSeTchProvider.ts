@@ -102,6 +102,7 @@ export class DonSeTchProvider implements SearchProvider {
   readonly type = "donsetch" as const;
   private config: DonSeTchProviderConfig;
   private degraded = false;
+  private weak = false;
 
   constructor(config: DonSeTchProviderConfig) {
     this.id = config.id;
@@ -114,15 +115,22 @@ export class DonSeTchProvider implements SearchProvider {
     return this.degraded;
   }
 
+  get isWeak(): boolean {
+    return this.weak;
+  }
+
   async search(input: SearchInput): Promise<SearchResult[]> {
     const limit = input.limit ?? this.config.maxResults;
-    const response = await invokeWebSearch(input.query, limit, input.intent);
-    this.degraded = response.degraded;
+    const response = input.deadlineMs === undefined
+      ? await invokeWebSearch(input.query, limit, input.intent)
+      : await invokeWebSearch(input.query, limit, input.intent, input.deadlineMs);
+    this.degraded ||= response.degraded;
+    this.weak = response.weak ?? false;
 
     const seenUrls = new Set<string>();
     return response.results
       .filter((result) => {
-        const normalized = result.url.trim().toLowerCase();
+        const normalized = stripUtmParams(result.url.trim());
         if (!normalized || seenUrls.has(normalized)) return false;
         if (isBlockedUrl(normalized)) return false;
         if (isLowQualityResult(result)) return false;

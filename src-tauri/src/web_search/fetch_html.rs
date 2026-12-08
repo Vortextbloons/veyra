@@ -1,4 +1,4 @@
-use crate::web_search::fetch_types::MIN_CONTENT_CHARS;
+use crate::web_search::fetch_types::{DataLink, MIN_CONTENT_CHARS};
 use crate::web_search::fetch_utils::is_cancelled;
 use htmd::convert as htmd_convert;
 use scraper::{Html, Selector};
@@ -71,9 +71,17 @@ pub(crate) fn strip_html_to_text_with_deadline(html: &str, deadline: Option<Inst
 
 pub(crate) fn extract_text_from_html_body(
     html: &str,
-    _parsed: &url::Url,
+    parsed: &url::Url,
     deadline: Option<Instant>,
 ) -> Result<(String, Option<String>), &'static str> {
+    extract_html_evidence(html, parsed, deadline).map(|(text, title, _)| (text, title))
+}
+
+pub(crate) fn extract_html_evidence(
+    html: &str,
+    parsed: &url::Url,
+    deadline: Option<Instant>,
+) -> Result<(String, Option<String>, Vec<DataLink>), &'static str> {
     if is_cancelled(deadline) {
         return Err("cancelled");
     }
@@ -83,13 +91,14 @@ pub(crate) fn extract_text_from_html_body(
         .and_then(|sel| document.select(&sel).next())
         .map(|el| compact_whitespace(&el.text().collect::<String>()))
         .filter(|t| !t.is_empty());
+    let data_links = find_data_links(&document, parsed, deadline);
 
     if let Ok(main_sel) = Selector::parse("article, main") {
         if let Some(main_el) = document.select(&main_sel).next() {
             if let Ok(md) = htmd_convert(&main_el.html()) {
                 let trimmed = md.trim();
                 if trimmed.len() >= MIN_CONTENT_CHARS {
-                    return Ok((trimmed.to_string(), title));
+                    return Ok((trimmed.to_string(), title, data_links));
                 }
             }
         }
@@ -100,7 +109,7 @@ pub(crate) fn extract_text_from_html_body(
         return Err("cancelled");
     }
     if fallback.trim().len() >= MIN_CONTENT_CHARS {
-        return Ok((fallback, title));
+        return Ok((fallback, title, data_links));
     }
 
     let regex = extract_paragraphs_regex(html, deadline);
@@ -108,7 +117,7 @@ pub(crate) fn extract_text_from_html_body(
         return Err("cancelled");
     }
     if regex.trim().len() >= MIN_CONTENT_CHARS {
-        return Ok((regex, title));
+        return Ok((regex, title, data_links));
     }
 
     let plain = document
@@ -118,24 +127,101 @@ pub(crate) fn extract_text_from_html_body(
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    if plain.len() >= MIN_CONTENT_CHARS {
-        return Ok((plain, title));
+    if plain.len() >= MIN_CONTENT_CHARS || !data_links.is_empty() {
+        return Ok((plain, title, data_links));
     }
 
     Err("too_little")
+}
+
+fn find_data_links(document: &Html, page: &url::Url, deadline: Option<Instant>) -> Vec<DataLink> {
+    let selector = Selector::parse("a[href]").expect("static selector must parse");
+    let mut links = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (index, anchor) in document.select(&selector).take(2_000).enumerate() {
+        if index % 32 == 0 && is_cancelled(deadline) {
+            break;
+        }
+        let Some(raw_url) = anchor.value().attr("href") else {
+            continue;
+        };
+        let Ok(mut url) = page.join(raw_url) else {
+            continue;
+        };
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.as_str().len() > 2_048
+        {
+            continue;
+        }
+        url.set_fragment(None);
+        let label = compact_whitespace(&anchor.text().collect::<Vec<_>>().join(" "));
+        let lower_label = label.to_ascii_lowercase();
+        let path = url.path().to_ascii_lowercase();
+        let file = [".csv", ".tsv", ".xlsx", ".xls", ".json"]
+            .iter()
+            .any(|ext| path.ends_with(ext));
+        let mentions_data = [
+            "dataset",
+            "download data",
+            "download the data",
+            "data download",
+            "data export",
+            "data api",
+            "csv",
+            "xlsx",
+            "excel",
+            "tsv",
+            "json",
+        ]
+        .iter()
+        .any(|phrase| lower_label.contains(phrase));
+        let report = (path.ends_with(".pdf") || path.ends_with(".zip"))
+            && (mentions_data || lower_label.contains("table") || lower_label.contains("report"));
+        if !(file || mentions_data || report) || !seen.insert(url.as_str().to_string()) {
+            continue;
+        }
+        let score = u8::from(file) * 2 + u8::from(url.host_str() == page.host_str());
+        links.push((
+            score,
+            DataLink {
+                url: url.into(),
+                label: label.chars().take(100).collect(),
+            },
+        ));
+    }
+    links.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    links.into_iter().take(6).map(|(_, link)| link).collect()
 }
 
 /// Extracts text from paragraphs, list items, headings, and blockquotes in a
 /// parsed `scraper::Html` document, joined with double newlines.
 fn extract_paragraphs_from_document(document: &Html, deadline: Option<Instant>) -> String {
     let sel = Selector::parse(
-        "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, article, section, td, dt, dd, figcaption",
+        "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, article, section, tr, caption, dt, dd, figcaption",
     )
     .expect("static selector must parse");
     let mut out = String::new();
+    let mut previous_row = false;
     for (index, element) in document.select(&sel).enumerate() {
         if index % 32 == 0 && is_cancelled(deadline) {
             return out;
+        }
+        if element.value().name() == "tr" {
+            let cells: Vec<String> = element
+                .child_elements()
+                .filter(|cell| matches!(cell.value().name(), "td" | "th"))
+                .map(|cell| compact_whitespace(&cell.text().collect::<Vec<_>>().join(" ")))
+                .collect();
+            if cells.len() >= 2 && cells.iter().any(|cell| !cell.is_empty()) {
+                if !out.is_empty() {
+                    out.push_str(if previous_row { "\n" } else { "\n\n" });
+                }
+                out.push_str(&cells.join(" | "));
+                previous_row = true;
+            }
+            continue;
         }
         let mut text = String::new();
         for part in element.text().map(str::trim).filter(|s| !s.is_empty()) {
@@ -149,6 +235,7 @@ fn extract_paragraphs_from_document(document: &Html, deadline: Option<Instant>) 
                 out.push_str("\n\n");
             }
             out.push_str(&text);
+            previous_row = false;
         }
     }
     out
@@ -304,5 +391,24 @@ mod tests {
         let html = "İ <DiV>merhaba</div>";
         assert_eq!(find_ascii_case_insensitive(html, "<div", 0), Some(3));
         assert_eq!(find_ascii_case_insensitive(html, "</DIV>", 8), Some(15));
+    }
+    #[test]
+    fn surfaces_export_links_and_preserves_html_table_rows() {
+        let page = url::Url::parse("https://publisher.example/reports/latest").unwrap();
+        let html = r#"
+            <title>National counts</title>
+            <p>The national counts are published by the transportation agency with annual
+               values for each monitored service. The series uses the same definition every year
+               and the full dataset is available alongside the published table below.</p>
+            <table><tr><th>Year</th><th>North</th><th>South</th></tr>
+              <tr><td>2024</td><td></td><td>27</td></tr></table>
+            <a href="../exports/counts.csv#download">Download table</a>
+            <a href="../exports/counts.csv">Duplicate</a>
+            <a href="javascript:alert(1)">Download data</a>
+        "#;
+        let (content, _, links) = extract_html_evidence(html, &page, None).unwrap();
+        assert!(content.contains("Year | North | South\n2024 |  | 27"));
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].url, "https://publisher.example/exports/counts.csv");
     }
 }

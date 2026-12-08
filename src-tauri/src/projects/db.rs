@@ -719,6 +719,45 @@ mod tests {
     }
 
     #[test]
+    fn deletes_a_closed_vault_without_reading_its_header() {
+        use crate::projects::vault_commands::delete_locked_project_inner;
+        use crate::vault::state::{LockPhase, VaultManager};
+
+        let conn = memory_db();
+        let project_id = "test-project";
+        let now = "2026-02-02T00:00:00Z";
+        seed(&conn, project_id);
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("veyra-delete-test-{}-{unique}", std::process::id()));
+        let manager = VaultManager::new();
+        manager.set_root(root.clone());
+        let paths = manager.vault_paths(project_id).unwrap();
+        std::fs::create_dir_all(&paths.root).unwrap();
+        std::fs::write(paths.header(), "unreadable vault header").unwrap();
+
+        assert!(delete_locked_project_inner(&manager, &conn, project_id).is_err());
+        assert!(paths.header().exists());
+        mark_project_locked(&conn, project_id, now).unwrap();
+        set_migration_state(&conn, project_id, MIGRATION_DONE, "", now).unwrap();
+
+        manager.mark_pending(project_id, LockPhase::Unlocking);
+        assert!(delete_locked_project_inner(&manager, &conn, project_id).is_err());
+        assert!(paths.header().exists());
+        manager.mark_pending(project_id, LockPhase::Locked);
+
+        delete_locked_project_inner(&manager, &conn, project_id).unwrap();
+        assert!(!paths.root.exists());
+        assert!(try_get_project(&conn, project_id).unwrap().is_none());
+        assert!(get_migration_state(&conn, project_id).unwrap().is_none());
+        delete_locked_project_inner(&manager, &conn, project_id).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
     fn schema_migration_is_idempotent_for_older_databases() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();

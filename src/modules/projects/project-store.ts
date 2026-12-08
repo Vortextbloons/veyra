@@ -92,7 +92,7 @@ type ProjectStore = {
   /** Locks every unlocked project (quit, OS lock, suspend). */
   lockAll: () => Promise<void>;
   /** Deletes a locked project, destroying its vault instead of detaching chats. */
-  deleteLockedProject: (id: string, password: string) => Promise<void>;
+  deleteLockedProject: (id: string) => Promise<void>;
 };
 
 let hydratePromise: Promise<void> | null = null;
@@ -304,7 +304,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     const existing = get().projects.find((project) => project.id === id);
     if (isLockEnabled(existing)) {
       throw new Error(
-        "This project is password-locked. Delete it with its password, which destroys the encrypted vault.",
+        "Delete this locked project from its project menu to destroy its encrypted vault.",
       );
     }
     await deleteProjectApi(id);
@@ -389,8 +389,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     await lockAllProjectsAndConceal("manual");
   },
 
-  deleteLockedProject: async (id, password) => {
-    await deleteLockedProject(id, password);
+  deleteLockedProject: async (id) => {
+    await lockProjectAndConceal(id, "manual");
+    await deleteLockedProject(id);
     useVaultSessionStore.getState().forget(id);
     forgetLockedProject(id);
     notifyMemoryDeletion({ projectId: id });

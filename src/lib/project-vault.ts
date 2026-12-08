@@ -133,11 +133,8 @@ export async function listVaultRecords(
   return invoke("list_vault_records", { projectId, generation, kind });
 }
 
-export async function deleteLockedProject(
-  projectId: string,
-  password: string,
-): Promise<void> {
-  await invoke("delete_locked_project", { projectId, password });
+export async function deleteLockedProject(projectId: string): Promise<void> {
+  await invoke("delete_locked_project", { projectId });
 }
 
 /** Reads and JSON-parses one record; returns null when it does not exist. */

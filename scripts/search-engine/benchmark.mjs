@@ -14,11 +14,22 @@ if (!baseline || !candidate || !output) {
   throw new Error("Usage: node scripts/search-engine/benchmark.mjs <baseline-exe> <candidate-exe> <output.json>");
 }
 const queries = [
-  ["general", "what is the James Webb Space Telescope", "web"],
-  ["docs", "TypeScript discriminated union documentation", "code"],
-  ["official", "how to use Rust ownership and borrowing", "code"],
-  ["news", "latest NASA Artemis mission news", "news"],
+  ["general", "what is the James Webb Space Telescope", "web", ["nasa.gov", "esa.int", "webbtelescope.org"]],
+  ["docs", "TypeScript discriminated union documentation", "code", ["typescriptlang.org"]],
+  ["official", "how to use Rust ownership and borrowing", "code", ["rust-lang.org"]],
+  ["news", "latest NASA Artemis mission news", "news", ["nasa.gov"]],
+  ["data", "World Bank urban population historical CSV download", "web", ["worldbank.org"]],
+  ["scoped-data", "USGS daily streamflow historical data download site:usgs.gov", "web", ["usgs.gov"]],
+  ["quoted", '"in 2024, the average" national rail ridership annual data', "web", ["bts.gov", "dot.gov", "apta.com"]],
 ];
+
+function expectedHostRank(results, domains) {
+  const index = results.findIndex(({ url }) => {
+    const host = URL.parse(url)?.hostname;
+    return host && domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  });
+  return index < 0 ? null : index + 1;
+}
 
 async function measure(binary, query, intent) {
   const cache = await mkdtemp(path.join(tmpdir(), "veyra-retrieval-bench-"));
@@ -52,12 +63,12 @@ async function measure(binary, query, intent) {
     await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "veyra-benchmark", version: "1" } });
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
     const started = performance.now();
-    const response = await rpc("tools/call", { name: "web_search", arguments: { query, intent, max_results: 8, deadline_ms: 40000 } });
+    const response = await rpc("tools/call", { name: "web_search", arguments: { query, intent, max_results: 8, deadline_ms: 9000 } });
     const wallMs = Math.round(performance.now() - started);
     const result = response.result;
     const meta = result?._meta?.["com.donsetch/search-debug"] ?? result?.structuredContent;
-    if (response.error || result?.isError || !meta?.results?.length || meta.cached) {
-      throw new Error(`Expected uncached results: ${JSON.stringify(response)}`);
+    if (response.error || result?.isError || !Array.isArray(meta?.results) || meta.cached) {
+      return { wallMs, results: [], engines: meta?.engines, failure: response.error?.message ?? meta?.code ?? "missing or cached response" };
     }
     return { wallMs, engineMs: meta.elapsed_ms, weak: meta.weak, results: meta.results, engines: meta.engines };
   } finally {
@@ -72,12 +83,18 @@ async function measure(binary, query, intent) {
 
 const rows = [];
 for (let round = 0; round < 2; round++) {
-  for (const [name, query, intent] of queries) {
+  for (const [name, query, intent, expectedHosts] of queries) {
     // Reverse A/B order in the second round to reduce ordering bias.
     for (const label of round ? ["candidate", "baseline"] : ["baseline", "candidate"]) {
-      const result = await measure(label === "baseline" ? baseline : candidate, query, intent);
-      rows.push({ round, name, label, query, ...result });
-      console.log(`${round + 1} ${name} ${label}: ${result.wallMs} ms, ${result.results.length} results, weak=${result.weak}`);
+      const started = performance.now();
+      const result = await measure(label === "baseline" ? baseline : candidate, query, intent).catch((error) => ({
+        wallMs: Math.round(performance.now() - started),
+        results: [],
+        failure: error.message,
+      }));
+      const publisherRank = expectedHostRank(result.results, expectedHosts);
+      rows.push({ round, name, label, query, expectedHosts, publisherRank, ...result });
+      console.log(`${round + 1} ${name} ${label}: ${result.wallMs} ms, ${result.results.length} results, publisher=${publisherRank ?? "missing"}${result.failure ? `, failure=${result.failure}` : ""}`);
       await writeFile(path.resolve(output), JSON.stringify(rows, null, 2) + "\n");
     }
   }

@@ -6,6 +6,7 @@ export function ToolActivityIcon({ title, className }: { title?: string; classNa
     case "find":
       return <Search className={className} />;
     case "web_search":
+    case "web_open":
       return <Globe2 className={className} />;
     case "read":
     case "ls":

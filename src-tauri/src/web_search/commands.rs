@@ -151,6 +151,7 @@ pub struct TauriSearchResponse {
     pub result_count: usize,
     pub engine: String,
     pub degraded: bool,
+    pub weak: bool,
 }
 
 pub(crate) fn simple_hash(s: &str) -> u64 {

@@ -705,13 +705,14 @@ fn build_web_search_request(
     query: &str,
     limit: usize,
     intent: Option<&str>,
+    deadline_ms: u64,
 ) -> rmcp::model::CallToolRequestParams {
     use rmcp::model::CallToolRequestParams;
 
     let mut arguments = serde_json::Map::new();
     arguments.insert("query".into(), serde_json::json!(query));
     arguments.insert("max_results".into(), serde_json::json!(limit.clamp(1, 12)));
-    arguments.insert("deadline_ms".into(), serde_json::json!(SEARCH_DEADLINE_MS));
+    arguments.insert("deadline_ms".into(), serde_json::json!(deadline_ms));
     if let Some(intent) = intent {
         arguments.insert("intent".into(), serde_json::json!(intent));
     }
@@ -725,11 +726,12 @@ async fn call_web_search_persistent(
     query: &str,
     limit: usize,
     intent: Option<&str>,
+    deadline_ms: u64,
 ) -> Result<serde_json::Value, String> {
     let mut attempt = 0u8;
     loop {
         let peer = get_or_connect_mcp_peer(inner, endpoint).await?;
-        let request = build_web_search_request(query, limit, intent);
+        let request = build_web_search_request(query, limit, intent, deadline_ms);
         match peer.call_tool(request).await {
             Ok(result) => {
                 return serde_json::to_value(result).map_err(|error| {
@@ -759,7 +761,7 @@ async fn call_web_search(
     intent: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     let mut client = connect_mcp_client(endpoint).await?;
-    let request = build_web_search_request(query, limit, intent);
+    let request = build_web_search_request(query, limit, intent, SEARCH_DEADLINE_MS);
     let result = tokio::time::timeout(MCP_CALL_TIMEOUT, client.peer().call_tool(request))
         .await
         .map_err(|_| "The local search engine timed out.".to_string())?
@@ -776,7 +778,7 @@ fn map_intent(intent: Option<&str>) -> Option<&'static str> {
         Some("news") => Some("news"),
         Some("academic") => Some("paper"),
         Some("code") | Some("documentation") => Some("code"),
-        Some("general") | Some("local") | Some("discussion") => Some("web"),
+        Some("general") | Some("local") | Some("discussion") | Some("data") => Some("web"),
         _ => None,
     }
 }
@@ -823,6 +825,10 @@ fn extract_search_response(
                 .and_then(|value| value.as_bool())
         })
         .unwrap_or(false);
+    let weak = [structured, debug, text_metadata.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|value| value.get("weak").and_then(|weak| weak.as_bool()) == Some(true));
 
     let debug_results = debug
         .and_then(|value| value.get("results"))
@@ -900,6 +906,7 @@ fn extract_search_response(
         result_count,
         engine: "donsetch".to_string(),
         degraded,
+        weak,
     })
 }
 
@@ -938,6 +945,7 @@ pub async fn web_search(
     query: String,
     limit: Option<usize>,
     intent: Option<String>,
+    deadline_ms: Option<u64>,
 ) -> Result<TauriSearchResponse, String> {
     crate::connectivity::commands::ensure_network_access()?;
     let query = query.trim();
@@ -950,8 +958,9 @@ pub async fn web_search(
 
     let effective_limit = limit.unwrap_or(8).clamp(1, 12);
     let mapped_intent = map_intent(intent.as_deref());
+    let folded_query = query.to_lowercase();
     let cache_key: SerpCacheKey = (
-        query.to_lowercase(),
+        if folded_query.contains("site:") { query.to_string() } else { folded_query },
         effective_limit,
         mapped_intent.map(str::to_string),
     );
@@ -971,21 +980,24 @@ pub async fn web_search(
         })
         .ok_or_else(|| "The local search engine is not ready.".to_string())?;
 
+    let deadline_ms = deadline_ms.unwrap_or(SEARCH_DEADLINE_MS).clamp(500, SEARCH_DEADLINE_MS);
+    let call_timeout = Duration::from_millis(deadline_ms + 250).min(MCP_CALL_TIMEOUT);
     let value = tokio::time::timeout(
-        MCP_CALL_TIMEOUT,
+        call_timeout,
         call_web_search_persistent(
             &state.inner,
             &endpoint,
             query,
             effective_limit,
             mapped_intent,
+            deadline_ms,
         ),
     )
     .await
     .map_err(|_| "The local search engine timed out.".to_string())??;
 
     let response = extract_search_response(query, &value)?;
-    if !response.results.is_empty() {
+    if !response.results.is_empty() && !response.weak {
         SERP_CACHE.insert(cache_key, response.clone());
     }
     Ok(response)

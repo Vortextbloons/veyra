@@ -1,9 +1,10 @@
+use super::fetch_types::{FetchedPage, PageEvidence};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{OnceLock, Mutex};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CACHE_CAP_BYTES: u64 = 50 * 1024 * 1024;
@@ -29,6 +30,21 @@ pub struct CachedEntry {
     pub error_reason: Option<String>,
     #[serde(default)]
     pub max_chars: usize,
+    #[serde(flatten)]
+    pub evidence: PageEvidence,
+}
+
+impl CachedEntry {
+    pub(crate) fn into_page(self) -> FetchedPage {
+        FetchedPage {
+            url: self.url,
+            status: self.status,
+            title: self.title,
+            content: self.content,
+            error_reason: self.error_reason,
+            evidence: self.evidence,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -46,6 +62,7 @@ fn ensure_dir(dir: &Path) -> Result<(), String> {
 
 fn key_path(url: &str, max_chars: usize, dir: &Path) -> PathBuf {
     let mut hasher = Sha256::new();
+    hasher.update(b"evidence-v2|");
     hasher.update(url.as_bytes());
     hasher.update(b"|mc|");
     hasher.update(max_chars.to_le_bytes());
@@ -98,6 +115,23 @@ pub fn write(
     .map_err(|e| format!("Failed to write cache entry: {e}"))?;
     maybe_schedule_prune(cache_dir);
     Ok(())
+}
+
+pub(crate) fn store_success(page: &FetchedPage, max_chars: usize, ttl_secs: i64, cache_dir: &Path) {
+    let entry = CachedEntry {
+        url: page.url.clone(),
+        fetched_at_unix: now_unix(),
+        ttl_secs,
+        status: page.status.clone(),
+        title: page.title.clone(),
+        content: page.content.clone(),
+        error_reason: None,
+        max_chars,
+        evidence: page.evidence.clone(),
+    };
+    if let Err(error) = write(&page.url, max_chars, &entry, cache_dir) {
+        eprintln!("[web_fetch] cache write failed: {error}");
+    }
 }
 
 /// A full `read_dir` + metadata sweep on every write is wasteful and used to

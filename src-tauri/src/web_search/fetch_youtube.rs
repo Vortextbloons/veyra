@@ -2,7 +2,7 @@ use crate::web_search::fetch_cache;
 use crate::web_search::fetch_html::decode_html_entities;
 use crate::web_search::fetch_security::{fetch_validated_body, ssrf_check_with_deadline};
 use crate::web_search::fetch_types::{
-    FetchedPage, FetchRequest, YoutubeError, INNERTUBE_ANDROID_UA, INNERTUBE_PLAYER_URL,
+    FetchedPage, FetchRequest, PageEvidence, YoutubeError, INNERTUBE_ANDROID_UA, INNERTUBE_PLAYER_URL,
     MIN_CONTENT_CHARS, YOUTUBE_CACHE_TTL_SECS,
 };
 use crate::web_search::fetch_utils::{
@@ -318,15 +318,7 @@ pub(crate) async fn handle_youtube(req: &FetchRequest) -> FetchedPage {
     // cached here so handler upgrades and transient failures can retry.
     if let Some(cached) = fetch_cache::read(url, max_chars, &req.cache_dir) {
         if cached.status == "ok" {
-            return FetchedPage {
-                url: cached.url,
-                status: cached.status,
-                title: cached.title,
-                content: cached.content,
-                error_reason: None,
-                source_type: Some("youtube".into()),
-                extraction_method: Some("youtube_captions".into()),
-            };
+            return cached.into_page();
         }
     }
 
@@ -409,29 +401,22 @@ pub(crate) async fn handle_youtube(req: &FetchRequest) -> FetchedPage {
         format!("YouTube Video ({video_id})")
     };
 
-    let entry = fetch_cache::CachedEntry {
-        url: url.to_string(),
-        fetched_at_unix: fetch_cache::now_unix(),
-        ttl_secs: YOUTUBE_CACHE_TTL_SECS,
-        status: "ok".into(),
-        title: Some(final_title.clone()),
-        content: Some(content.clone()),
-        error_reason: None,
-        max_chars,
-    };
-    if let Err(e) = fetch_cache::write(url, max_chars, &entry, &req.cache_dir) {
-        eprintln!("[web_fetch] youtube cache write failed: {e}");
-    }
-
-    FetchedPage {
+    let truncated = content.len() < transcript.len();
+    let page = FetchedPage {
         url: url.to_string(),
         status: "ok".into(),
         title: Some(final_title),
         content: Some(content),
         error_reason: None,
-        source_type: Some("youtube".into()),
-        extraction_method: Some("youtube_captions".into()),
-    }
+        evidence: PageEvidence {
+            source_type: Some("youtube".into()),
+            extraction_method: Some("youtube_captions".into()),
+            truncated,
+            ..Default::default()
+        },
+    };
+    fetch_cache::store_success(&page, max_chars, YOUTUBE_CACHE_TTL_SECS, &req.cache_dir);
+    page
 }
 
 #[cfg(test)]

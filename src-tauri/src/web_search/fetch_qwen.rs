@@ -4,7 +4,7 @@ use crate::web_search::fetch_html::{
 };
 use crate::web_search::fetch_security::fetch_validated_body;
 use crate::web_search::fetch_types::{
-    FetchedPage, FetchRequest, QwenError, MIN_CONTENT_CHARS, YOUTUBE_CACHE_TTL_SECS,
+    FetchedPage, FetchRequest, PageEvidence, QwenError, MIN_CONTENT_CHARS, YOUTUBE_CACHE_TTL_SECS,
 };
 use crate::web_search::fetch_utils::{
     is_cancelled, transient_error_page, truncate_at_sentence_boundary,
@@ -241,15 +241,7 @@ pub(crate) async fn handle_qwen_ai_blog(
 
     if let Some(cached) = fetch_cache::read(url, max_chars, &req.cache_dir) {
         if cached.status == "ok" {
-            return FetchedPage {
-                url: cached.url,
-                status: cached.status,
-                title: cached.title,
-                content: cached.content,
-                error_reason: None,
-                source_type: Some("webpage".into()),
-                extraction_method: Some("qwen_api".into()),
-            };
+            return cached.into_page();
         }
     }
 
@@ -304,31 +296,23 @@ pub(crate) async fn handle_qwen_ai_blog(
     let title = extracted_title
         .filter(|t| !t.trim().is_empty())
         .unwrap_or(api_title);
-    let content = truncate_at_sentence_boundary(content.trim(), max_chars);
-
-    let entry = fetch_cache::CachedEntry {
-        url: url.to_string(),
-        fetched_at_unix: fetch_cache::now_unix(),
-        ttl_secs: YOUTUBE_CACHE_TTL_SECS,
-        status: "ok".into(),
-        title: Some(title.clone()),
-        content: Some(content.clone()),
-        error_reason: None,
-        max_chars,
-    };
-    if let Err(e) = fetch_cache::write(url, max_chars, &entry, &req.cache_dir) {
-        eprintln!("[web_fetch] qwen cache write failed: {e}");
-    }
-
-    FetchedPage {
+    let excerpt = truncate_at_sentence_boundary(content.trim(), max_chars);
+    let truncated = excerpt.len() < content.trim().len();
+    let page = FetchedPage {
         url: url.to_string(),
         status: "ok".into(),
         title: Some(title),
-        content: Some(content),
+        content: Some(excerpt),
         error_reason: None,
-        source_type: Some("webpage".into()),
-        extraction_method: Some("qwen_api".into()),
-    }
+        evidence: PageEvidence {
+            source_type: Some("webpage".into()),
+            extraction_method: Some("qwen_api".into()),
+            truncated,
+            ..Default::default()
+        },
+    };
+    fetch_cache::store_success(&page, max_chars, YOUTUBE_CACHE_TTL_SECS, &req.cache_dir);
+    page
 }
 
 #[cfg(test)]
