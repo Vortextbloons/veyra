@@ -15,7 +15,7 @@ import type {
   SearchInput,
 } from "../types";
 import { invokeFetchAndExtractPages } from "../tauri-commands";
-import { rankSearchPassages } from "../passage-ranker";
+import { hasMatchingSearchPassage, rankSearchPassages } from "../passage-ranker";
 import { canonicalUrlKey } from "../url-utils";
 import { analyzeSearch, broadenSearch, isInSearchScope, rankSearchResults } from "../search-ranking";
 
@@ -88,11 +88,28 @@ export async function openSearchSource(
 
 function canUseOnePage(query: string, intent?: SearchInput["intent"]): boolean {
   if (intent && !["general", "code", "documentation"].includes(intent)) return false;
-  if (/\b(?:and|or|compare|comparison|versus|vs|rank(?:ing|ed)?|top|best|latest|current(?:ly)?|today|recent|newest|changed|changes|released?|price|cost|reviews?|alternatives?)\b/i.test(query)) return false;
+  if (/\b(?:and|or|both|each|compare|comparison|differences?|versus|vs|rank(?:ing|ed)?|top|best|latest|current(?:ly)?|today|recent|newest|changed|changes|released?|price|cost|reviews?|alternatives?)\b/i.test(query)) return false;
   return query.length <= 160 && !/[;\n]|\?.+\S/.test(query);
 }
 
 type ProviderOutcome = { results: SearchResult[]; failed: boolean; error?: string };
+type ReadOutcome = { pages: FetchedPageSummary[]; note?: string };
+
+function finishOnMatchingRead<T>(
+  work: Promise<T>,
+  reads: Promise<ReadOutcome>[],
+  query: string,
+  useEvidence: (read: ReadOutcome) => T,
+): Promise<T> {
+  return Promise.race([
+    work,
+    ...reads.map((read) => read.then((outcome) =>
+      outcome.pages.some((page) =>
+        page.status === "ok" && page.content && hasMatchingSearchPassage(page.content, query),
+      ) ? useEvidence(outcome) : work,
+    )),
+  ]);
+}
 
 /** In-flight runs are reused only for identical inputs (including signal identity). */
 const inFlightSearches = new Map<string, Promise<SearchContextBundle>>();
@@ -217,8 +234,6 @@ export async function runSearch(
         degradationNotes.push(note);
       }
     };
-    let fetchFailed = false;
-
     const presetLimit = isFast || firstPage ? 3 : Math.min(12, settings.webSearchMaxResults ?? 8);
     const maxResults = Math.max(1, Math.min(presetLimit, request.limit ?? presetLimit));
     const candidateLimit = isFast ? maxResults : Math.min(12, maxResults + 4);
@@ -334,50 +349,24 @@ export async function runSearch(
     const couldFindData = profile.data && !initialRanking.some(({ dataAsset }) => dataAsset);
     const simplified = !isFast && !firstPage && (weak || couldFindData) ? broadenSearch(query, profile.data) : undefined;
     const retryBudget = Math.floor(Math.min(3_000, remainingMs() - (fetchEnabled ? perPageTimeoutSecs * 1_000 : 0)));
-    let retryResults: SearchResult[] = [];
-    let retryFailed = false;
-    if (simplified && retryBudget >= 1_000) {
-      queries.push({ query: simplified, lane: "recovery" });
-      try {
-        retryResults = await withSearchBudget(
-          provider.search({
-            query: simplified,
-            limit: candidateLimit,
-            intent: profile.data ? "data" : request.intent,
-            deadlineMs: retryBudget - 250,
-          }),
-          retryBudget,
-          "Search follow-up",
-          signal,
-        );
-      } catch {
-        retryFailed = true;
-        addNote("The follow-up query could not complete.");
-      }
-      assertActive(signal);
-    }
-    const wikipediaOutcome = !direct.wikipedia && !initialRanking.length &&
-      !rankSearchResults(retryResults, profile).length
-      ? await runDirect(wikipediaProvider, "Wikipedia")
-      : initialWikipediaOutcome;
-    assertActive(signal);
+    const retryQuery = retryBudget >= 1_000 ? simplified : undefined;
+    const simpleLookup = !profile.data && canUseOnePage(query, request.intent);
+    const backendCanStopEarly = !profile.data && !profile.scopes.length && !profile.excludedScopes.length;
 
     const fetchOptions = {
       ...(isLockedProjectId(projectId) ? { bypassCache: true } : {}),
       advancedSearchBundleEnabled: settings.advancedSearchBundleEnabled,
       batchGraceSecs: 0,
       maxAttempts: profile.data ? 2 : 1,
-      ...(!profile.data && profile.scopes.length === 0 && firstPage ? { firstReadablePage: true } : {}),
-      ...(!profile.data && profile.scopes.length === 0 && !firstPage && canUseOnePage(query, request.intent) ? { evidenceQuery: query } : {}),
+      ...(backendCanStopEarly && firstPage ? { firstReadablePage: true } : {}),
+      ...(backendCanStopEarly && simpleLookup && !firstPage ? { evidenceQuery: query } : {}),
     };
 
-    const runFetch = async (urls: string[]): Promise<FetchedPageSummary[]> => {
-      if (signal?.aborted || !fetchEnabled || urls.length === 0) return [];
+    const runFetch = async (urls: string[]): Promise<ReadOutcome> => {
+      if (signal?.aborted || !fetchEnabled || urls.length === 0) return { pages: [] };
       const timeoutMs = Math.min(Math.floor(remainingMs()), perPageTimeoutSecs * 1_000 + 100);
       if (timeoutMs <= 100) {
-        fetchFailed = true;
-        addNote("The search time budget was exhausted before pages could be fetched.");
-        return [];
+        return { pages: [], note: "The search time budget ran out before all selected pages could be fetched." };
       }
       try {
         const pages = await withSearchBudget(
@@ -397,18 +386,60 @@ export async function runSearch(
           };
         });
         const failedCount = checked.filter((page) => page.status !== "ok").length;
-        if (failedCount > 0) {
-          fetchFailed = true;
-          addNote(`${failedCount} page${failedCount === 1 ? "" : "s"} could not be extracted; snippets used instead.`);
-        }
-        return checked;
+        return {
+          pages: checked,
+          ...(failedCount > 0 ? {
+            note: `${failedCount} page${failedCount === 1 ? "" : "s"} could not be extracted; snippets used instead.`,
+          } : {}),
+        };
       } catch (error) {
-        fetchFailed = true;
-        addNote("Page extraction failed; showing snippets only.");
-        if (!signal?.aborted) console.warn("[web-search] fetch+extract failed, continuing with snippets:", error);
-        return [];
+        if (!signal?.aborted) console.warn("[web-search] page extraction failed:", error);
+        return { pages: [], note: "Page extraction failed for a batch of results." };
       }
     };
+
+    // Commit one page slot to the strongest initial candidate while reserving
+    // the remaining slots for hits found by recovery.
+    const leadingResult = initialRanking[0];
+    const prefetchedUrl = retryQuery && fetchEnabled && Math.min(fetchCount, maxResults) > 1 &&
+      leadingResult && leadingResult.relevance >= 0.25 ? leadingResult.result.url : undefined;
+    const earlyRead = runFetch(prefetchedUrl ? [prefetchedUrl] : []);
+    assertActive(signal);
+
+    let retryResults: SearchResult[] = [];
+    let retryFailed = false;
+    let finishedOnEarlyRead = false;
+    if (retryQuery) {
+      queries.push({ query: retryQuery, lane: "recovery" });
+      const recovery = withSearchBudget(
+        provider.search({
+          query: retryQuery,
+          limit: candidateLimit,
+          intent: profile.data ? "data" : request.intent,
+          deadlineMs: retryBudget - 250,
+        }),
+        retryBudget,
+        "Search follow-up",
+        signal,
+      ).then<ProviderOutcome, ProviderOutcome>(
+        (results) => ({ results, failed: false }),
+        () => ({ results: [], failed: true }),
+      );
+      const outcome = await (simpleLookup && prefetchedUrl
+        ? finishOnMatchingRead<ProviderOutcome | null>(recovery, [earlyRead], retryQuery, () => null)
+        : recovery);
+      assertActive(signal);
+      finishedOnEarlyRead = outcome === null;
+      retryResults = outcome?.results ?? [];
+      retryFailed = outcome?.failed ?? false;
+      if (retryFailed) addNote("The follow-up query could not complete.");
+    }
+
+    const wikipediaOutcome = !direct.wikipedia && !initialRanking.length &&
+      !rankSearchResults(retryResults, profile).length
+      ? await runDirect(wikipediaProvider, "Wikipedia")
+      : initialWikipediaOutcome;
+    assertActive(signal);
 
     if (engineOutcome.failed && !retryResults.length) {
       addNote("Primary search engine was unavailable; using supplementary sources.");
@@ -436,11 +467,28 @@ export async function runSearch(
       );
     }
 
-    const fetchedByUrl = new Map<string, FetchedPageSummary>();
-    const fetchedPages = await runFetch(profile.data
-      ? results.slice(0, fetchCount).map(({ url }) => url)
-      : selectFetchUrls(results, fetchCount));
+    const remainingSlots = fetchCount - Number(Boolean(prefetchedUrl));
+    const remainingUrls = profile.data
+      ? results.map(({ url }) => url).filter((url) => url !== prefetchedUrl).slice(0, remainingSlots)
+      : selectFetchUrls(results, remainingSlots, prefetchedUrl);
+    const remainingRead = runFetch(finishedOnEarlyRead ? [] : remainingUrls);
+    const allReads = Promise.all([earlyRead, remainingRead]);
+    const urlsInResults = new Set(results.map(({ url }) => profile.data ? url : canonicalUrlKey(url)));
+    const retained = (url: string) => urlsInResults.has(profile.data ? url : canonicalUrlKey(url));
+    const readsForEarlyCompletion = prefetchedUrl && retained(prefetchedUrl)
+      ? [earlyRead, remainingRead]
+      : [remainingRead];
+    const reads = await (simpleLookup && prefetchedUrl && !finishedOnEarlyRead
+      ? finishOnMatchingRead<ReadOutcome[]>(allReads, readsForEarlyCompletion, retryQuery ?? query, (read) => [read])
+      : allReads);
     assertActive(signal);
+
+    const fetchFailed = reads.some(({ note }) => Boolean(note));
+    for (const { note } of reads) {
+      if (note) addNote(note);
+    }
+    const fetchedPages = reads.flatMap(({ pages }) => pages.filter(({ url }) => retained(url)));
+    const fetchedByUrl = new Map<string, FetchedPageSummary>();
     for (const page of fetchedPages) {
       fetchedByUrl.set(page.url, page);
       fetchedByUrl.set(canonicalUrlKey(page.url), page);
@@ -530,26 +578,23 @@ export async function runSearch(
  * Prefer distinct hostnames first so we don't spend multiple fetch slots on the
  * same site, then backfill from remaining results if fewer distinct hosts exist.
  */
-function selectFetchUrls(results: SearchResult[], limit: number): string[] {
+function selectFetchUrls(results: SearchResult[], limit: number, previousUrl?: string): string[] {
   if (limit <= 0) return [];
   const selected: string[] = [];
   const seenUrls = new Set<string>();
   const seenDomains = new Set<string>();
   const deferred: string[] = [];
 
+  if (previousUrl) {
+    seenUrls.add(canonicalUrlKey(previousUrl));
+    seenDomains.add(fetchHostname(previousUrl));
+  }
+
   for (const result of results) {
     const key = canonicalUrlKey(result.url);
     if (!key || seenUrls.has(key)) continue;
     seenUrls.add(key);
-    let host: string;
-    try {
-      host = new URL(result.url).hostname
-        .toLowerCase()
-        .replace(/^www\./, "")
-        .replace(/^m\./, "");
-    } catch {
-      host = "";
-    }
+    const host = fetchHostname(result.url);
     if (host && !seenDomains.has(host)) {
       seenDomains.add(host);
       selected.push(result.url);
@@ -564,6 +609,10 @@ function selectFetchUrls(results: SearchResult[], limit: number): string[] {
     selected.push(url);
   }
   return selected;
+}
+
+function fetchHostname(url: string): string {
+  return URL.parse(url)?.hostname.replace(/^(?:www|m)\./, "") ?? "";
 }
 
 function makeNonce(): string {

@@ -20,6 +20,20 @@ function queryKeyTerms(query: string): Set<string> {
   return filtered.size > 0 ? filtered : all;
 }
 
+function isContentsListing(text: string): boolean {
+  return /^(?:#{1,6}\s+)?(?:table of contents|contents)\s*(?:$|\n|:)/i.test(text);
+}
+
+export function hasMatchingSearchPassage(content: string, query: string): boolean {
+  const queryTerms = [...queryKeyTerms(query)];
+  return queryTerms.length >= 2 && content.split(/\n{2,}/).some((block) => {
+    const passage = block.trim();
+    if (passage.length < 60 || passage.length > MAX_PASSAGE_CHARS || isContentsListing(passage)) return false;
+    const words = terms(passage);
+    return queryTerms.every((term) => words.has(term));
+  });
+}
+
 function lexicalScore(query: Set<string>, normalizedPhrase: string, text: string): number {
   if (query.size === 0) return 0;
   const candidate = terms(text);
@@ -53,7 +67,7 @@ export function rankSearchPassages(
       const text = block.slice(offset, offset + MAX_PASSAGE_CHARS).trim();
       if (text.length < MIN_PASSAGE_CHARS) continue;
       const score = lexicalScore(queryTerms, normalizedPhrase, `${heading ?? ""} ${text}`);
-      const contentsListing = /^(?:table of contents|contents)\s*(?:$|\n|:)/i.test(heading ?? text);
+      const contentsListing = isContentsListing(heading ?? text);
       if (text.length < 80 && score === 0) continue;
       passages.push({
         sourceId,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rankSearchPassages } from "../../modules/web-search/passage-ranker";
+import { hasMatchingSearchPassage, rankSearchPassages } from "../../modules/web-search/passage-ranker";
 
 describe("rankSearchPassages", () => {
   it("selects the query-relevant heading-aware passage with offsets", () => {
@@ -26,5 +26,23 @@ describe("rankSearchPassages", () => {
     ].join("\n");
     const passages = rankSearchPassages("source-2", content, "what is v4.2.1 release", 1);
     expect(passages[0]?.text).toContain("v4.2.1");
+  });
+});
+
+describe("hasMatchingSearchPassage", () => {
+  it("requires one substantive passage instead of a contents list or scattered terms", () => {
+    const query = "reset AtlasDB password";
+    expect(hasMatchingSearchPassage(
+      "## Table of contents\n1. How to reset the AtlasDB password from the account administration console",
+      query,
+    )).toBe(false);
+    expect(hasMatchingSearchPassage(
+      "This AtlasDB configuration guide has advice about restoring your system.\n\nThe reset procedure is located in the password settings pane of the account console.",
+      query,
+    )).toBe(false);
+    expect(hasMatchingSearchPassage(
+      "To reset the AtlasDB password, open the admin console and choose Reset in the Security panel.",
+      query,
+    )).toBe(true);
   });
 });

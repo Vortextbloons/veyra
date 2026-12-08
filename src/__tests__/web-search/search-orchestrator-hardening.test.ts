@@ -17,6 +17,7 @@ const settingsDefaults = {
 
 const mocks = vi.hoisted(() => ({
   engine: vi.fn(),
+  engineWeak: false,
   arxiv: vi.fn(),
   wikipedia: vi.fn(),
   fetch: vi.fn(),
@@ -39,7 +40,11 @@ vi.mock("@/stores/settings-store", () => ({ useSettingsStore: { getState: () => 
 vi.mock("@/stores/connectivity-store", () => ({ useConnectivityStore: { getState: () => ({ effectiveConnectivity: "online" }) } }));
 vi.mock("@/modules/projects/project-store", () => ({ useProjectStore: { getState: () => ({ projects: [] }) } }));
 vi.mock("@/modules/web-search/providers/DonSeTchProvider", () => ({
-  DonSeTchProvider: class { search = mocks.engine; isDegraded = false; },
+  DonSeTchProvider: class {
+    search = mocks.engine;
+    isDegraded = false;
+    get isWeak() { return mocks.engineWeak; }
+  },
 }));
 vi.mock("@/modules/web-search/providers/ArXivProvider", () => ({
   ArXivProvider: class {
@@ -87,6 +92,7 @@ const paper = (): SearchResult => ({
 beforeEach(() => {
   vi.resetAllMocks();
   Object.assign(mocks.settings, settingsDefaults);
+  mocks.engineWeak = false;
   mocks.arxivInstances.length = 0;
   mocks.engine.mockImplementation(async ({ query }: { query: string }) => Array.from(
     { length: 8 }, (_, index) => result(String(index), index, { snippet: `Useful evidence for ${query}` }),
@@ -110,6 +116,95 @@ describe("search orchestration hardening", () => {
     expect(bundle.sources.map(({ id }) => id)).toEqual(["report"]);
     expect(mocks.fetch.mock.calls[0]?.[0]).toEqual([url]);
     expect(bundle.diagnostics?.fallbackUsed).toBe(true);
+  });
+
+  it("starts reading a likely data source before recovery returns and reads new hits within the same page cap", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    try {
+      const landing = "https://data.example.gov/rail";
+      const download = "https://data.example.gov/rail.csv";
+      mocks.engine.mockResolvedValueOnce([result("report", 0, { title: "Rail ridership", url: landing })])
+        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve([
+          result("download", 0, { title: "Rail ridership CSV", url: download }),
+          result("same-report", 1, { title: "Rail ridership report", url: landing }),
+        ]), 1500)));
+      mocks.fetch.mockImplementation((urls: string[]) => new Promise((resolve) => setTimeout(() => resolve(
+        urls.map((url) => ({
+          url, status: "ok", content: url === download ? "year,riders\n2024,23" : "Rail ridership statistics",
+          source_type: url === download ? "csv" : "webpage",
+        })),
+      ), urls.includes(landing) ? 2200 : 250)));
+
+      const completed = vi.fn();
+      const pending = runSearch("rail ridership", { request: { query: "rail ridership", intent: "data" } }).then(completed);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(mocks.fetch.mock.calls.map(([urls]) => urls)).toEqual([[landing]]);
+      await vi.advanceTimersByTimeAsync(1650);
+      expect(mocks.fetch.mock.calls.map(([urls]) => urls)).toEqual([[landing], [download]]);
+      expect(completed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(450);
+      await pending;
+      expect(completed).toHaveBeenCalledWith(expect.objectContaining({
+        fetchedPages: expect.arrayContaining([expect.objectContaining({ url: landing }), expect.objectContaining({ url: download })]),
+      }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finishes a simple lookup when the early read matches while recovery is still pending", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    try {
+      mocks.engineWeak = true;
+      const url = "https://manual.example/guide";
+      mocks.engine.mockResolvedValueOnce([result("guide", 0, { title: "AtlasDB guide", url })])
+        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve([]), 2500)));
+      mocks.fetch.mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve([{
+        url, status: "ok", content: "To reset the AtlasDB password, open the admin console and choose Reset in the Security panel.",
+      }]), 400)));
+
+      const completed = vi.fn();
+      const pending = runSearch("reset AtlasDB password?").then(completed);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(completed).toHaveBeenCalledWith(expect.objectContaining({
+        contextBlock: expect.stringContaining("open the admin console"),
+      }));
+      expect(mocks.engine).toHaveBeenCalledTimes(2);
+      await pending;
+      await vi.advanceTimersByTimeAsync(2500);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finishes a simple lookup from a recovery hit while the early read is still pending", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    try {
+      mocks.engineWeak = true;
+      const guide = "https://manual.example/guide";
+      const instructions = "https://manual.example/reset";
+      mocks.engine.mockResolvedValueOnce([result("guide", 0, { title: "AtlasDB guide", url: guide })])
+        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve([
+          result("reset", 0, { title: "Reset AtlasDB password", url: instructions }),
+        ]), 200)));
+      mocks.fetch
+        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve([]), 2000)))
+        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve([{
+          url: instructions, status: "ok", content: "To reset the AtlasDB password, use the Reset button in the Security section of your admin console.",
+        }]), 250)));
+
+      const completed = vi.fn();
+      const pending = runSearch("reset AtlasDB password?").then(completed);
+      await vi.advanceTimersByTimeAsync(450);
+      expect(mocks.fetch.mock.calls.map(([urls]) => urls)).toEqual([[guide], [instructions]]);
+      expect(completed).toHaveBeenCalledWith(expect.objectContaining({
+        contextBlock: expect.stringContaining("use the Reset button"),
+      }));
+      await pending;
+      await vi.advanceTimersByTimeAsync(2000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("enforces publisher scope and prioritizes a data export for research", async () => {

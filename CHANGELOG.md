@@ -5,6 +5,21 @@ All notable changes to Veyra are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.5] - 2026-12-07
+
+Patch release since [3.0.0](https://github.com/Vortextbloons/veyra/releases/tag/v3.0.0), adding data-aware web search and `web_open`, faster simple lookups, LaTeX delimiters, and safer locked-vault deletion.
+
+### Added
+
+- **Data search intent and `web_open`** — Search can prioritize original publishers, official tables, and CSV/TSV/JSON/XLSX exports. Results are ranked by query coverage, publisher scope, and export format, and a new `web_open` tool reads an exact public URL, including PDFs, spreadsheets, and data exports. Page type, previews, redirects, and truncation are surfaced as evidence, and `web_open` inherits `web_search` access protection.
+- **LaTeX delimiters** — `\(...\)` and `\[...\]` math now renders alongside the existing syntax, with batched parsing while a reply streams.
+
+### Changed
+
+- **Faster simple lookups** — A likely source starts loading before the follow-up query returns, and a lookup completes as soon as one substantive passage matches the query. Recovery hits are read within the same page cap, and contents lists or scattered terms no longer count as evidence.
+- **Locked project deletion** — Closed vaults can be deleted without entering a password or reading the vault header. The sidebar shows one clear delete confirmation and blocks deletion while the project has a running agent.
+- **Extraction and network hardening** — XLSX extraction preserves cell values, and bundle, cache, and SSRF handling is tightened.
+
 ## [3.0.0] - 2026-12-06
 
 Major release since [2.9.0](https://github.com/Vortextbloons/veyra/releases/tag/v2.9.0), unifying system prompt delivery to Pi, pooling idle MCP and JavaScript workers, adding a first-page search mode, and reorganizing Skills and MCP settings.
